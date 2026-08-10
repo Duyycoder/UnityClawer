@@ -1,0 +1,123 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using UnityClawer.Core.Models;
+
+namespace UnityClawer.Core.Reporting;
+
+public static class ReportWriter
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public static async Task WriteInventoryAsync(
+        string outputDirectory,
+        PackageInventory inventory,
+        CancellationToken cancellationToken)
+    {
+        await WriteJsonAsync(Path.Combine(outputDirectory, "inventory.json"), inventory, cancellationToken);
+    }
+
+    public static async Task<PackageInventory> ReadInventoryAsync(
+        string outputDirectory,
+        CancellationToken cancellationToken)
+    {
+        string path = Path.Combine(outputDirectory, "inventory.json");
+        await using FileStream stream = File.OpenRead(path);
+        return await JsonSerializer.DeserializeAsync<PackageInventory>(stream, JsonOptions, cancellationToken)
+            ?? throw new InvalidDataException($"Could not read inventory: {path}");
+    }
+
+    public static async Task WriteReportAsync(
+        string outputDirectory,
+        AnalysisReport report,
+        CancellationToken cancellationToken)
+    {
+        await WriteJsonAsync(Path.Combine(outputDirectory, "report.json"), report, cancellationToken);
+        await WriteJsonAsync(
+            Path.Combine(outputDirectory, "manifest.json"),
+            new
+            {
+                schemaVersion = report.SchemaVersion,
+                input = report.Inventory.Input,
+                profile = report.Profile,
+                tools = report.Tools,
+                outputs = report.Backends.SelectMany(backend => backend.Outputs.Select(output => new
+                {
+                    backend = backend.Id,
+                    output.Path,
+                    output.Kind,
+                    output.Count,
+                })),
+            },
+            cancellationToken);
+        await File.WriteAllTextAsync(
+            Path.Combine(outputDirectory, "report.html"),
+            BuildHtml(report),
+            Encoding.UTF8,
+            cancellationToken);
+    }
+
+    public static async Task<AnalysisReport> ReadReportAsync(
+        string outputDirectory,
+        CancellationToken cancellationToken)
+    {
+        string path = Path.Combine(outputDirectory, "report.json");
+        await using FileStream stream = File.OpenRead(path);
+        return await JsonSerializer.DeserializeAsync<AnalysisReport>(stream, JsonOptions, cancellationToken)
+            ?? throw new InvalidDataException($"Could not read report: {path}");
+    }
+
+    private static async Task WriteJsonAsync<T>(string path, T value, CancellationToken cancellationToken)
+    {
+        await using FileStream stream = new(path, FileMode.Create, FileAccess.Write, FileShare.Read, 64 * 1024, FileOptions.Asynchronous);
+        await JsonSerializer.SerializeAsync(stream, value, JsonOptions, cancellationToken);
+    }
+
+    private static string BuildHtml(AnalysisReport report)
+    {
+        static string H(string? value) => WebUtility.HtmlEncode(value ?? string.Empty);
+        StringBuilder html = new();
+        html.Append("<!doctype html><html><head><meta charset=\"utf-8\"><title>UnityClawer report</title>")
+            .Append("<style>body{font:14px system-ui;margin:2rem;max-width:1200px}table{border-collapse:collapse;width:100%}")
+            .Append("th,td{border:1px solid #ccc;padding:.45rem;text-align:left}code{word-break:break-all}")
+            .Append(".Success{color:#087830}.Partial,.MissingDependency{color:#9a6500}.Failed,.TimedOut{color:#b00020}</style></head><body>")
+            .Append("<h1>UnityClawer analysis report</h1>")
+            .Append($"<p>Status: <strong class=\"{report.Status}\">{report.Status}</strong> · Profile: {report.Profile}</p>")
+            .Append($"<p>Input: <code>{H(report.Inventory.Input.Path)}</code><br>SHA-256: <code>{H(report.Inventory.Input.Sha256)}</code></p>")
+            .Append("<h2>Detection</h2><table><tbody>")
+            .Append($"<tr><th>Unity</th><td>{report.Detection.IsUnity}</td></tr>")
+            .Append($"<tr><th>Backend</th><td>{report.Detection.UnityBackend}</td></tr>")
+            .Append($"<tr><th>DEX</th><td>{report.Detection.DexCount}</td></tr>")
+            .Append($"<tr><th>Managed DLL</th><td>{report.Detection.ManagedAssemblyCount}</td></tr>")
+            .Append($"<tr><th>IL2CPP binaries / metadata</th><td>{report.Detection.Il2CppBinaryCount} / {report.Detection.GlobalMetadataCount}</td></tr>")
+            .Append($"<tr><th>Native libraries</th><td>{report.Detection.NativeLibraryCount}</td></tr>")
+            .Append("</tbody></table><h2>Backends</h2><table><thead><tr><th>Backend</th><th>Status</th><th>Duration</th><th>Outputs</th><th>Notes</th></tr></thead><tbody>");
+
+        foreach (BackendResult backend in report.Backends)
+        {
+            string outputs = string.Join("<br>", backend.Outputs.Select(output =>
+                $"<code>{H(output.Path)}</code> ({H(output.Kind)}, {output.Count?.ToString() ?? "n/a"})"));
+            string notes = H(backend.Error);
+            if (backend.Warnings.Count > 0)
+            {
+                notes += "<br>" + string.Join("<br>", backend.Warnings.Select(H));
+            }
+
+            html.Append($"<tr><td>{H(backend.Id)}</td><td class=\"{backend.Status}\">{backend.Status}</td><td>{backend.Duration}</td><td>{outputs}</td><td>{notes}</td></tr>");
+        }
+
+        html.Append("</tbody></table><h2>Warnings</h2><ul>");
+        foreach (string warning in report.Detection.Warnings.Concat(report.Warnings))
+        {
+            html.Append($"<li>{H(warning)}</li>");
+        }
+
+        html.Append("</ul></body></html>");
+        return html.ToString();
+    }
+}

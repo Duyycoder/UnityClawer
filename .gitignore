@@ -1,0 +1,35 @@
+# --- Game source (không đẩy lên) ---
+/solitaire-sort-stack/
+
+# --- Kết quả chạy: bỏ mọi thư mục con trong output/ ---
+/output/*/
+
+# --- Third-party toolchain tải về (Ghidra, JDK, jadx, Cpp2IL, ...) ---
+/tools/
+
+# --- APK mẫu / input nhị phân (vượt giới hạn 100MB của GitHub) ---
+*.apk
+*.aab
+*.so
+*.dat
+
+# --- Cấu hình máy cục bộ (dùng tools.example.json làm mẫu) ---
+tools.local.json
+
+# --- .NET build output ---
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+.vs/
+artifacts/
+*.binlog
+
+# --- Rider / VS Code ---
+.idea/
+.vscode/
+
+# --- OS ---
+Thumbs.db
+desktop.ini
+.DS_Store

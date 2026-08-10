@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/UnityClawer.Core/UnityClawer.Core.csproj" />
+    <Project Path="src/UnityClawer.Cli/UnityClawer.Cli.csproj" />
+    <Project Path="src/UnityClawer.Gui/UnityClawer.Gui.csproj" />
+    <Project Path="src/UnityClawer.Decompiler/UnityClawer.Decompiler.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/UnityClawer.SmokeTests/UnityClawer.SmokeTests.csproj" />
+  </Folder>
+</Solution>

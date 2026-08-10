@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>UnityClawer.Cli</RootNamespace>
+    <AssemblyName>unityclawer</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\UnityClawer.Core\UnityClawer.Core.csproj" />
+    <Content Include="ghidra_scripts\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\UnityClawer.Decompiler\UnityClawer.Decompiler.csproj" />
+  </ItemGroup>
+
+</Project>

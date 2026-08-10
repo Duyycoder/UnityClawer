@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>UnityClawer.Core</RootNamespace>
+    <AssemblyName>UnityClawer.Core</AssemblyName>
+  </PropertyGroup>
+</Project>

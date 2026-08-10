@@ -1,0 +1,35 @@
+{
+  "tools": [
+    {
+      "id": "jadx",
+      "command": "C:\\Tools\\jadx\\bin\\jadx.bat",
+      "probeArguments": ["--version"]
+    },
+    {
+      "id": "apktool",
+      "command": "java",
+      "prefixArguments": ["-jar", "C:\\Tools\\apktool\\apktool.jar"],
+      "probeArguments": ["--version"]
+    },
+    {
+      "id": "ilspycmd",
+      "command": "ilspycmd",
+      "probeArguments": ["--version"]
+    },
+    {
+      "id": "cpp2il",
+      "command": "C:\\Tools\\Cpp2IL\\Cpp2IL-Win.exe",
+      "probeArguments": ["--help"]
+    },
+    {
+      "id": "il2cppdumper",
+      "command": "C:\\Tools\\Il2CppDumper\\Il2CppDumper.exe",
+      "probeArguments": ["--help"]
+    },
+    {
+      "id": "ghidra",
+      "command": "C:\\Tools\\ghidra\\support\\analyzeHeadless.bat",
+      "probeArguments": []
+    }
+  ]
+}

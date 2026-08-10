@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>UnityClawer.SmokeTests</RootNamespace>
+    <AssemblyName>UnityClawer.SmokeTests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\UnityClawer.Core\UnityClawer.Core.csproj" />
+  </ItemGroup>
+</Project>
