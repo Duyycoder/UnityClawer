@@ -16,6 +16,9 @@ public sealed record ProjectEmitResult
     /// <summary>Types the decompiler could only describe by signature, with no body.</summary>
     public int SignatureOnlyTypes { get; set; }
 
+    /// <summary>Types whose machine-code decompilation was filed beside their C#.</summary>
+    public int DecompilationsWritten { get; set; }
+
     public int GameFileCount => Assemblies.Where(a => a.Owner == CodeOwner.Game).Sum(a => a.FileCount);
     public int LibraryFileCount => Assemblies.Where(a => a.Owner == CodeOwner.Library).Sum(a => a.FileCount);
 }
@@ -91,6 +94,28 @@ public sealed class RecoveredProjectEmitter
         return result;
     }
 
+    /// <summary>
+    /// Brings a type's decompilation along with its C#, when the merge produced one.
+    /// </summary>
+    /// <remarks>
+    /// Methods the merge could not settle carry a comment naming a <c>.decompiled.txt</c>
+    /// beside them. Copying only the C# would leave every one of those comments pointing at
+    /// a file that is not there, which is worse than not mentioning it: the reader goes
+    /// looking and finds nothing. The file is copied verbatim — it is a record of the machine
+    /// code, and cleaning it the way C# is cleaned would edit evidence.
+    /// </remarks>
+    private static void CopyDecompilationBeside(string sourceFile, string destinationFile, ProjectEmitResult result)
+    {
+        string companion = Path.ChangeExtension(sourceFile, ".decompiled.txt");
+        if (!File.Exists(companion))
+        {
+            return;
+        }
+
+        File.Copy(companion, Path.ChangeExtension(destinationFile, ".decompiled.txt"), overwrite: true);
+        result.DecompilationsWritten++;
+    }
+
     /// <summary>Picks one source directory per assembly, taking the first tree that has it.</summary>
     private static Dictionary<string, string> CollectAssemblySources(string outputDirectory)
     {
@@ -162,6 +187,7 @@ public sealed class RecoveredProjectEmitter
 
             CleanResult cleaned = RecoveredCodeCleaner.Clean(File.ReadAllText(file));
             File.WriteAllText(destination, cleaned.Text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            CopyDecompilationBeside(file, destination, result);
 
             counts[owner]++;
             result.FilesWritten++;

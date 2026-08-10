@@ -1,0 +1,243 @@
+{
+  "schemaVersion": 1,
+  "platform": "windows-x64",
+  "toolsDirectory": "tools",
+  "downloadDirectory": "tools/downloads",
+  "javaHome": "tools/jdk21/jdk-21.0.12+8",
+  "description": "Pinned external toolchain for UnityClawer. scripts/Setup-Tools.ps1 downloads every entry, verifies it against sha256, lays it out under toolsDirectory, and writes tools.local.json from the emit templates. Placeholders: {tools} = absolute tools directory, {javaHome} = absolute bundled JDK, {java} = absolute java.exe. A sha256 of \"auto\" is replaced with the hash of the file the entry points at.",
+  "tiers": {
+    "core": "Needed by the default `rip` pipeline: DEX, Mono and IL2CPP recovery.",
+    "fidelity": "Ghidra headless. Without it, IL2CPP field loads and typed call targets stay unresolved (~72% vs ~85% of data loads named).",
+    "deep": "Only used by `--deep`: the DEX-to-JVM fallback decompilers."
+  },
+  "requirements": [
+    {
+      "id": "jdk21",
+      "name": "Eclipse Temurin JDK",
+      "version": "21.0.12+8",
+      "tier": "core",
+      "purpose": "Java runtime for jadx, apktool, dex2jar, Vineflower, CFR and Ghidra. Bundled so no system JDK is required.",
+      "homepage": "https://adoptium.net/",
+      "kind": "zip",
+      "url": "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.12%2B8/OpenJDK21U-jdk_x64_windows_hotspot_21.0.12_8.zip",
+      "fileName": "temurin-jdk21-windows-x64.zip",
+      "sha256": "9ba963ee2371874a74185d18bc7bb2ab9407df7683300855ed7606e0662321d0",
+      "extractTo": "jdk21",
+      "path": "jdk21/jdk-21.0.12+8/bin/java.exe",
+      "emit": null,
+      "notes": "Ghidra 12 requires JDK 21+. No tool entry of its own; other entries reference it through {java} and {javaHome}."
+    },
+    {
+      "id": "jadx",
+      "name": "jadx",
+      "version": "1.5.5",
+      "tier": "core",
+      "purpose": "Primary DEX to Java decompiler.",
+      "homepage": "https://github.com/skylot/jadx",
+      "kind": "zip",
+      "url": "https://github.com/skylot/jadx/releases/download/v1.5.5/jadx-1.5.5.zip",
+      "fileName": "jadx-1.5.5.zip",
+      "sha256": "38a5766d3c8170c41566b4b13ea0ede2430e3008421af4927235c2880234d51a",
+      "extractTo": "jadx-1.5.5",
+      "path": "jadx-1.5.5/bin/jadx.bat",
+      "emit": {
+        "id": "jadx",
+        "command": "{tools}/jadx-1.5.5/bin/jadx.bat",
+        "sha256": "auto",
+        "probeArguments": ["--version"],
+        "environment": {
+          "JAVA_HOME": "{javaHome}",
+          "JADX_CONFIG_DIR": "{tools}/jadx-state/config",
+          "JADX_CACHE_DIR": "{tools}/jadx-state/cache",
+          "JADX_TMP_DIR": "{tools}/jadx-state/tmp"
+        }
+      },
+      "notes": "The JADX_* variables keep jadx state inside the checkout instead of the user profile, so runs are reproducible and leave nothing behind."
+    },
+    {
+      "id": "apktool",
+      "name": "Apktool",
+      "version": "3.0.2",
+      "tier": "core",
+      "purpose": "smali and resource extraction.",
+      "homepage": "https://github.com/iBotPeaches/Apktool",
+      "kind": "file",
+      "url": "https://github.com/iBotPeaches/Apktool/releases/download/v3.0.2/apktool_3.0.2.jar",
+      "fileName": "apktool_3.0.2.jar",
+      "sha256": "eee4669a704a14e0623407e6701b0b91887e61e1e4049cb7a82833e14ae8b5fd",
+      "path": "apktool_3.0.2.jar",
+      "emit": {
+        "id": "apktool",
+        "command": "{java}",
+        "sha256": "auto",
+        "prefixArguments": ["-jar", "{tools}/apktool_3.0.2.jar"],
+        "probeArguments": ["--version"],
+        "requiredFiles": [
+          { "path": "{tools}/apktool_3.0.2.jar", "sha256": "auto" }
+        ]
+      }
+    },
+    {
+      "id": "cpp2il",
+      "name": "Cpp2IL",
+      "version": "2022.1.0-pre-release.21",
+      "tier": "core",
+      "purpose": "Lifts libil2cpp.so back into managed assemblies and recovered C#.",
+      "homepage": "https://github.com/SamboyCoding/Cpp2IL",
+      "kind": "file",
+      "url": "https://github.com/SamboyCoding/Cpp2IL/releases/download/2022.1.0-pre-release.21/Cpp2IL-2022.1.0-pre-release.21-Windows.exe",
+      "fileName": "Cpp2IL-2022.1.0-pre-release.21-Windows.exe",
+      "sha256": null,
+      "path": "Cpp2IL/Cpp2IL.exe",
+      "emit": {
+        "id": "cpp2il",
+        "command": "{tools}/Cpp2IL/Cpp2IL.exe",
+        "sha256": "auto",
+        "probeArguments": ["--help"]
+      },
+      "notes": "sha256 is not pinned yet: the measurements recorded in the README were taken with development build 2022.1.0-development.1692+a64be49, a CI artifact that has no permanent download URL. This entry points at the newest tagged pre-release instead. Setup-Tools.ps1 prints the hash it downloaded so it can be pinned here."
+    },
+    {
+      "id": "il2cppdumper",
+      "name": "Il2CppDumper",
+      "version": "6.7.46",
+      "tier": "core",
+      "purpose": "global-metadata.dat parsing: type, method and field maps that name what Cpp2IL lifted.",
+      "homepage": "https://github.com/Perfare/Il2CppDumper",
+      "kind": "zip",
+      "url": "https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip",
+      "fileName": "Il2CppDumper-net6-v6.7.46.zip",
+      "sha256": "db9bbbc538e33abfb057c7757ae5d6c1f16a05fdc0d13af8a5a67ea31faaba0c",
+      "extractTo": "Il2CppDumper",
+      "path": "Il2CppDumper/Il2CppDumper.exe",
+      "emit": {
+        "id": "il2cppdumper",
+        "command": "{tools}/Il2CppDumper/Il2CppDumper.exe",
+        "sha256": "auto",
+        "probeArguments": ["--help"],
+        "environment": {
+          "DOTNET_ROLL_FORWARD": "Major"
+        }
+      },
+      "notes": "Built for .NET 6; DOTNET_ROLL_FORWARD lets it run on a newer installed runtime."
+    },
+    {
+      "id": "ilspycmd",
+      "name": "ilspycmd",
+      "version": "10.1.1.8388",
+      "tier": "core",
+      "purpose": "C# decompilation of Unity Mono assemblies and of the DLLs Cpp2IL produces.",
+      "homepage": "https://github.com/icsharpcode/ILSpy",
+      "kind": "dotnet-tool",
+      "package": "ilspycmd",
+      "path": "ilspycmd/ilspycmd.exe",
+      "toolPath": "ilspycmd",
+      "emit": {
+        "id": "ilspycmd",
+        "command": "{tools}/ilspycmd/ilspycmd.exe",
+        "sha256": "auto",
+        "probeArguments": ["--version"]
+      },
+      "notes": "Installed with `dotnet tool install --tool-path`, so it stays inside the checkout rather than on the global tool path."
+    },
+    {
+      "id": "ghidra",
+      "name": "Ghidra",
+      "version": "12.1.2_PUBLIC_20260605",
+      "tier": "fidelity",
+      "purpose": "Headless decompilation of libil2cpp.so with il2cpp.h loaded. This is the only path that resolves typed field loads and call targets.",
+      "homepage": "https://github.com/NationalSecurityAgency/ghidra",
+      "kind": "zip",
+      "url": "https://github.com/NationalSecurityAgency/ghidra/releases/download/Ghidra_12.1.2_build/ghidra_12.1.2_PUBLIC_20260605.zip",
+      "fileName": "ghidra_12.1.2_PUBLIC_20260605.zip",
+      "sha256": "b62e81a0390618466c019c60d8c2f796ced2509c4c1aea4a37644a77272cf99d",
+      "extractTo": "ghidra",
+      "path": "ghidra/ghidra_12.1.2_PUBLIC/support/analyzeHeadless.bat",
+      "emit": {
+        "id": "ghidra",
+        "command": "{tools}/ghidra/ghidra_12.1.2_PUBLIC/support/analyzeHeadless.bat",
+        "sha256": "auto",
+        "probeArguments": [],
+        "requiredFiles": [
+          { "path": "{java}", "sha256": "auto" }
+        ],
+        "environment": {
+          "JAVA_HOME": "{javaHome}",
+          "PATH": "{javaHome}/bin",
+          "USERPROFILE": "{tools}/ghidra-state",
+          "APPDATA": "{tools}/ghidra-state/AppData/Roaming",
+          "LOCALAPPDATA": "{tools}/ghidra-state/AppData/Local"
+        }
+      },
+      "notes": "546 MB download, ~2.5 GB extracted. The redirected USERPROFILE/APPDATA keep Ghidra projects and settings inside tools/ghidra-state."
+    },
+    {
+      "id": "dex2jar",
+      "name": "dex-tools",
+      "version": "2.4",
+      "tier": "deep",
+      "purpose": "DEX to JVM bytecode for the --deep fallback path.",
+      "homepage": "https://github.com/pxb1988/dex2jar",
+      "kind": "zip",
+      "url": "https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip",
+      "fileName": "dex-tools-v2.4.zip",
+      "sha256": "ee7c45eb3c1d2474a6145d8d447e651a736a22d9664b6d3d3be5a5a817dda23a",
+      "extractTo": "dex2jar",
+      "path": "dex2jar/dex-tools-v2.4/d2j-dex2jar.bat",
+      "emit": {
+        "id": "dex2jar",
+        "command": "{tools}/dex2jar/dex-tools-v2.4/d2j-dex2jar.bat",
+        "sha256": "auto",
+        "environment": {
+          "JAVA_HOME": "{javaHome}",
+          "PATH": "{javaHome}/bin"
+        }
+      }
+    },
+    {
+      "id": "vineflower",
+      "name": "Vineflower",
+      "version": "1.12.0",
+      "tier": "deep",
+      "purpose": "JVM bytecode to Java, primary --deep fallback decompiler.",
+      "homepage": "https://github.com/Vineflower/vineflower",
+      "kind": "file",
+      "url": "https://github.com/Vineflower/vineflower/releases/download/1.12.0/vineflower-1.12.0.jar",
+      "fileName": "vineflower.jar",
+      "sha256": "1dfcfe974395734fa467ce620661c7623d05ba83670de0529b1fbd63ff548b9d",
+      "path": "vineflower.jar",
+      "emit": {
+        "id": "vineflower",
+        "command": "{java}",
+        "sha256": "auto",
+        "prefixArguments": ["-jar", "{tools}/vineflower.jar"],
+        "requiredFiles": [
+          { "path": "{tools}/vineflower.jar", "sha256": "auto" }
+        ]
+      }
+    },
+    {
+      "id": "cfr",
+      "name": "CFR",
+      "version": "0.152",
+      "tier": "deep",
+      "purpose": "Second --deep fallback decompiler, cross-checks Vineflower output.",
+      "homepage": "https://github.com/leibnitz27/cfr",
+      "kind": "file",
+      "url": "https://github.com/leibnitz27/cfr/releases/download/0.152/cfr-0.152.jar",
+      "fileName": "cfr.jar",
+      "sha256": null,
+      "path": "cfr.jar",
+      "emit": {
+        "id": "cfr",
+        "command": "{java}",
+        "sha256": "auto",
+        "prefixArguments": ["-jar", "{tools}/cfr.jar"],
+        "requiredFiles": [
+          { "path": "{tools}/cfr.jar", "sha256": "auto" }
+        ]
+      },
+      "notes": "Must be the runnable release jar, which declares Main-Class org.benf.cfr.reader.Main. The javadoc jar of the same name has no manifest entry and fails with 'no main manifest attribute'. sha256 not pinned yet; Setup-Tools.ps1 prints the downloaded hash."
+    }
+  ]
+}

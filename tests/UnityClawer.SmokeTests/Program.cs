@@ -6,6 +6,7 @@ using UnityClawer.Core.Il2Cpp;
 using UnityClawer.Core.Ingestion;
 using UnityClawer.Core.Models;
 using UnityClawer.Core.Projects;
+using UnityClawer.Core.Reporting;
 
 namespace UnityClawer.SmokeTests;
 
@@ -25,6 +26,7 @@ internal static class Program
             TestCodeOwnership();
             TestCodeCleaner();
             TestIl2CppHeaderConversion(root);
+            await TestReportShowsRecoveryQualityAsync(root);
             TestGhidraBodyTranslation(root);
             TestProjectEmit(root);
             Console.WriteLine("All smoke tests passed.");
@@ -175,6 +177,76 @@ internal static class Program
 
         Assert(Il2CppHeaderConverter.Convert(Path.Combine(directory, "absent.h"), converted, CancellationToken.None) is null,
             "A missing header should report itself rather than throw.");
+    }
+
+    /// <summary>
+    /// A run that finished is not a run that recovered anything, and the report has to say
+    /// which one happened before anything else on the page.
+    /// </summary>
+    private static async Task TestReportShowsRecoveryQualityAsync(string root)
+    {
+        string output = Path.Combine(root, "quality-report");
+        Directory.CreateDirectory(output);
+
+        AnalysisReport report = new()
+        {
+            Profile = AnalysisProfile.Max,
+            Inventory = new PackageInventory { Input = new InputDescriptor { Path = "game.apk", Kind = InputKind.Apk, Sha256 = "abc", Size = 1 } },
+            Detection = new DetectionResult(),
+            Backends =
+            [
+                new BackendResult
+                {
+                    Id = "il2cpp-metadata-map",
+                    Status = BackendStatus.Success,
+                    Metrics = { ["markersTotal"] = 1000, ["markersResolved"] = 731, ["stringLiteralsInlined"] = 42 },
+                },
+                new BackendResult
+                {
+                    Id = "ghidra-body-merge",
+                    Status = BackendStatus.Success,
+                    Metrics =
+                    {
+                        ["methodsExamined"] = 200,
+                        ["bodiesAlreadyGood"] = 120,
+                        ["bodiesReplaced"] = 5,
+                        ["bodiesAnnotated"] = 60,
+                        ["bodiesUnrecovered"] = 15,
+                        ["companionFiles"] = 12,
+                    },
+                },
+                new BackendResult
+                {
+                    Id = "project",
+                    Status = BackendStatus.Success,
+                    Outputs = [new OutputArtifact { Path = @"C:\out\project", Kind = "recovered-project" }],
+                },
+            ],
+        };
+
+        await ReportWriter.WriteReportAsync(output, report, CancellationToken.None);
+        string html = await File.ReadAllTextAsync(Path.Combine(output, "report.html"));
+
+        Assert(html.Contains("Recovery quality", StringComparison.Ordinal), "The report must lead with what was recovered.");
+        Assert(html.IndexOf("Recovery quality", StringComparison.Ordinal) < html.IndexOf("Detection", StringComparison.Ordinal),
+            "Quality belongs above the mechanics, because it is what the reader came for.");
+        Assert(html.Contains("73.1%", StringComparison.Ordinal), $"Marker resolution should be shown as a rate.");
+        Assert(html.Contains("92.5%", StringComparison.Ordinal), "Bodies accounted for should be shown as a rate.");
+        Assert(html.Contains(@"C:\out\project", StringComparison.Ordinal),
+            "The report must say where the code is; the output tree has a dozen directories.");
+        Assert(html.Contains(".decompiled.txt", StringComparison.Ordinal),
+            "The companion files should be named, since the C# points at them.");
+
+        // A run with none of these stages says nothing rather than showing an empty table.
+        AnalysisReport bare = new()
+        {
+            Profile = AnalysisProfile.Fast,
+            Inventory = report.Inventory,
+            Detection = new DetectionResult(),
+        };
+        await ReportWriter.WriteReportAsync(output, bare, CancellationToken.None);
+        Assert(!(await File.ReadAllTextAsync(Path.Combine(output, "report.html"))).Contains("Recovery quality", StringComparison.Ordinal),
+            "With nothing measured, the section should be absent rather than empty.");
     }
 
     private static void TestGhidraBodyTranslation(string root)
@@ -575,6 +647,12 @@ internal static class Program
         WriteSource(Path.Combine(recovered, "Assembly-CSharp", "BestHTTP", "Request.cs"), "namespace BestHTTP { public class Request { } }");
         WriteSource(Path.Combine(recovered, "mscorlib", "System", "String.cs"), "namespace System { public class String { } }");
 
+        // The merge writes this beside the C# and the C# points at it by name, so it has to
+        // travel with the file it belongs to; on its own the pointer leads nowhere.
+        WriteSource(
+            Path.Combine(recovered, "Assembly-CSharp", "Player.decompiled.txt"),
+            "Player$$Update\nvoid Update() { _speed = 3; }");
+
         string projectDirectory = Path.Combine(output, "project");
         ProjectEmitResult result = new RecoveredProjectEmitter().Emit(output, projectDirectory, CancellationToken.None);
 
@@ -588,6 +666,14 @@ internal static class Program
         Assert(File.Exists(Path.Combine(projectDirectory, "Recovered.slnx")), "No solution file was written.");
         Assert(result.GameFileCount == 2, $"Expected 2 game files, got {result.GameFileCount}.");
         Assert(result.LibraryFileCount == 1, $"Expected 1 library file, got {result.LibraryFileCount}.");
+
+        string companion = Path.Combine(projectDirectory, "game", "Assembly-CSharp", "Player.decompiled.txt");
+        Assert(File.Exists(companion), "The decompilation must follow the C# it belongs to.");
+        Assert(File.ReadAllText(companion).Contains("_speed = 3;", StringComparison.Ordinal),
+            "The decompilation is a record of the machine code and must be copied verbatim.");
+        Assert(result.DecompilationsWritten == 1,
+            $"Expected 1 decompilation written, got {result.DecompilationsWritten}.");
+        Assert(result.GameFileCount == 2, "A decompilation is not a source file and must not be counted as one.");
     }
 
     private static void WriteSource(string path, string content)

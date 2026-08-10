@@ -126,6 +126,13 @@ internal static class UiPage
             <option value="false">không — chạy lại từ đầu</option>
           </select>
         </div>
+        <div>
+          <label>Nhánh phụ (--deep)</label>
+          <select id="deep">
+            <option value="false">không — chỉ đục code game (khuyên dùng)</option>
+            <option value="true">có — thêm SDK và DEX, tốn thêm nhiều giờ</option>
+          </select>
+        </div>
       </div>
       <div class="row">
         <button id="start" class="act">Bắt đầu đục code</button>
@@ -256,6 +263,7 @@ $('start').onclick = async () => {
       profile: $('profile').value,
       tools: $('tools').value.trim(),
       resume: $('resume').value === 'true',
+      deep: $('deep').value === 'true',
       timeoutMinutes: parseInt($('timeout').value || '60', 10)
     })
   });

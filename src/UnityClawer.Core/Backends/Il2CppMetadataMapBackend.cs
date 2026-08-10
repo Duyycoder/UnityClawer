@@ -29,6 +29,7 @@ public sealed class Il2CppMetadataMapBackend : IAnalysisBackend
         Stopwatch stopwatch = Stopwatch.StartNew();
         List<OutputArtifact> outputs = [];
         List<string> warnings = [];
+        Dictionary<string, long> metrics = [];
         int successes = 0;
         int failures = 0;
 
@@ -70,6 +71,13 @@ public sealed class Il2CppMetadataMapBackend : IAnalysisBackend
                         Count = statistics.FilesProcessed,
                     });
 
+                    // Summed across assemblies: the run as a whole is what a reader judges,
+                    // and a per-assembly breakdown would bury that in dozens of rows.
+                    metrics["markersTotal"] = metrics.GetValueOrDefault("markersTotal") + statistics.MarkersTotal;
+                    metrics["markersResolved"] = metrics.GetValueOrDefault("markersResolved") + statistics.MarkersResolved;
+                    metrics["stringLiteralsInlined"] =
+                        metrics.GetValueOrDefault("stringLiteralsInlined") + statistics.StringLiteralsInlined;
+
                     if (statistics.MarkersTotal > 0 && statistics.MarkersResolved == 0)
                     {
                         warnings.Add(
@@ -101,6 +109,7 @@ public sealed class Il2CppMetadataMapBackend : IAnalysisBackend
             Duration = stopwatch.Elapsed,
             Warnings = warnings,
             Outputs = outputs,
+            Metrics = metrics,
         });
     }
 }

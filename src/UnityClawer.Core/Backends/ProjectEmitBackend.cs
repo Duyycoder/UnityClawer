@@ -116,6 +116,14 @@ public sealed class ProjectEmitBackend : IAnalysisBackend
         builder.AppendLine("  (chuỗi, kiểu, hàm được gọi). Đó là thông tin thật, đã tra ra tên, không phải lỗi.");
         builder.AppendLine($"- {result.DiagnosticsRemoved:N0} dòng ghi chú nội bộ của decompiler đã được xoá cho dễ đọc;");
         builder.AppendLine("  mỗi file có một dòng đầu ghi lại số lượng đã xoá.");
+        if (result.DecompilationsWritten > 0)
+        {
+            builder.AppendLine($"- {result.DecompilationsWritten:N0} file `*.decompiled.txt` nằm cạnh file `.cs` cùng tên.");
+            builder.AppendLine("  Đó là bản dịch từ mã máy cho những method mà Cpp2IL dựng không trọn. C# bên cạnh là");
+            builder.AppendLine("  **cái đã được viết**, file này là **cái máy thật sự chạy** — khi hai bên khác nhau,");
+            builder.AppendLine("  thường vì trình biên dịch đã nội tuyến (inline) hàm được gọi.");
+        }
+
         if (result.SignatureOnlyTypes > 0)
         {
             builder.AppendLine($"- Thư mục `{RecoveredProjectEmitter.SignatureOnlyFolder}/` chứa {result.SignatureOnlyTypes:N0} class");

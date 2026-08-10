@@ -95,6 +95,16 @@ public sealed partial class GhidraMergeBackend : IAnalysisBackend
             Duration = stopwatch.Elapsed,
             Warnings = warnings,
             Outputs = outputs,
+            Metrics = new Dictionary<string, long>
+            {
+                ["methodsExamined"] = statistics.MethodsExamined,
+                ["bodiesAlreadyGood"] = statistics.MethodsAlreadyClean,
+                ["bodiesReplaced"] = statistics.MethodsReplaced,
+                ["bodiesAnnotated"] = statistics.MethodsAnnotated,
+                ["bodiesUnrecovered"] = statistics.MethodsWithoutBody,
+                ["companionFiles"] = statistics.CompanionFilesWritten,
+                ["decompiledMethodsAvailable"] = index.Count,
+            },
         });
     }
 

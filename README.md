@@ -24,6 +24,46 @@ copy source from the `AssetRipper/` and `AssetStudio/` directories in this works
 - Partial-success behavior: one failed/missing backend does not discard other output.
 - JSON, HTML, logs, and machine-readable manifest output.
 
+## Setup
+
+A fresh clone contains source only. The external decompilers are not vendored — they
+are large, separately licensed, and change independently of this repository. Everything
+they need is pinned in [`tools.requirements.json`](tools.requirements.json): version,
+download URL, and sha256.
+
+Requirements: Windows x64, PowerShell 5.1 or newer, the .NET 10 SDK, and about 4 GB of
+disk. No system JDK is needed — one is downloaded into the checkout.
+
+```powershell
+.\scripts\Setup-Tools.ps1
+```
+
+That downloads each entry into `tools\downloads\`, verifies it against the pinned hash,
+unpacks it under `tools\`, and writes `tools.local.json` with absolute paths and the
+hashes it just computed. Re-running skips whatever is already in place, so it doubles as
+a repair step. Pass `-Force` to re-fetch, `-ListOnly` to print the plan without
+downloading.
+
+The requirements are grouped in tiers, so a smaller install is possible:
+
+| Tier | Size | Contents |
+| --- | --- | --- |
+| `core` | ~300 MB | JDK 21, jadx, apktool, Cpp2IL, Il2CppDumper, ilspycmd — the default `rip` pipeline |
+| `fidelity` | ~550 MB | Ghidra headless |
+| `deep` | ~25 MB | dex2jar, Vineflower, CFR — only used by `--deep` |
+
+```powershell
+.\scripts\Setup-Tools.ps1 -Tier core,fidelity
+```
+
+Skipping `fidelity` is the one choice that costs recovery quality rather than just
+coverage: without Ghidra, IL2CPP field loads and typed call targets stay unresolved.
+A missing tier is not fatal at runtime — the matching backends simply report as missing
+dependencies and the rest of the pipeline still produces output.
+
+Each tool is downloaded from its own upstream release under its own license; this
+repository redistributes none of them.
+
 ## Build
 
 ```powershell
@@ -68,9 +108,17 @@ dotnet run --project .\src\UnityClawer.Cli -- map-il2cpp `
   -o ripped\unity_il2cpp\mapped_csharp\<pair>\Assembly-CSharp
 ```
 
-External tools are detected through `PATH`. Use `--tools tools.local.json` to provide
-explicit commands. Copy `tools.example.json` and adjust paths; do not commit local
-machine paths or licensed binaries.
+## Tool resolution
+
+Every command looks for `tools.local.json` beside the binary and upward from the working
+directory, so a checkout set up by `scripts\Setup-Tools.ps1` needs no extra flags. Pass
+`--tools <path>` to point at a different manifest. Tools not named in a manifest fall
+back to `PATH`.
+
+A manifest entry may pin a `sha256` for the command and for `requiredFiles`; a file whose
+hash does not match is treated as absent rather than run. `tools.example.json` shows the
+minimal hand-written form for pointing at tools you already have installed. Do not commit
+`tools.local.json` — it holds machine paths and is ignored by git.
 
 ## Output
 

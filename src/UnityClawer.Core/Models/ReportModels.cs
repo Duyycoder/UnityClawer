@@ -18,6 +18,17 @@ public sealed record BackendResult
     public string? Error { get; init; }
     public List<string> Warnings { get; init; } = [];
     public List<OutputArtifact> Outputs { get; init; } = [];
+
+    /// <summary>
+    /// What the stage recovered, as counts a reader can judge the run by.
+    /// </summary>
+    /// <remarks>
+    /// Separate from <see cref="Outputs"/>, which says where files went, and from
+    /// <see cref="Warnings"/>, which says what went wrong. These say how well it worked —
+    /// how many markers resolved, how many bodies were recovered — and without them a run
+    /// reports "Success" whether it recovered everything or almost nothing.
+    /// </remarks>
+    public Dictionary<string, long> Metrics { get; init; } = [];
 }
 
 public sealed record ToolAvailability

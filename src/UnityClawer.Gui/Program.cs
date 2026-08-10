@@ -102,6 +102,14 @@ internal static class Program
 				arguments.Add("--resume");
 			}
 
+			// Off unless asked for: these branches disassemble the bundled SDKs and re-run the
+			// DEX decompilers, which cost hours and change nothing in the recovered C#. The
+			// pass over libil2cpp is not part of this and runs either way.
+			if (request.Deep)
+			{
+				arguments.Add("--deep");
+			}
+
 			await State.StartAsync(workspaceRoot, arguments, output);
 			return Results.Json(new { started = true, output });
 		});
@@ -263,6 +271,7 @@ internal sealed record RunRequest(
 	string? Profile,
 	string? Tools,
 	bool Resume,
+	bool Deep,
 	int TimeoutMinutes);
 
 internal sealed class RunState

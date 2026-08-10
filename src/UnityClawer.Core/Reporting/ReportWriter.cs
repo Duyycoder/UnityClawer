@@ -78,6 +78,73 @@ public static class ReportWriter
         await JsonSerializer.SerializeAsync(stream, value, JsonOptions, cancellationToken);
     }
 
+    /// <summary>
+    /// Opens the report with how much was recovered, and where to read it.
+    /// </summary>
+    /// <remarks>
+    /// A run that finished is not the same as a run that recovered anything, and the backend
+    /// table cannot tell the two apart — every stage can report success while the code comes
+    /// out unreadable. These are the numbers that say which happened. They sit above the
+    /// detection and backend tables because they are the first thing anyone wants, and beside
+    /// them is the path to the C#, because the output tree has a dozen directories and only
+    /// one of them is the answer.
+    /// </remarks>
+    private static string BuildQualitySection(AnalysisReport report)
+    {
+        static string H(string? value) => WebUtility.HtmlEncode(value ?? string.Empty);
+        Dictionary<string, long> map = report.Backends
+            .FirstOrDefault(backend => backend.Id == "il2cpp-metadata-map")?.Metrics ?? [];
+        Dictionary<string, long> merge = report.Backends
+            .FirstOrDefault(backend => backend.Id == "ghidra-body-merge")?.Metrics ?? [];
+        string? project = report.Backends
+            .FirstOrDefault(backend => backend.Id == "project")?.Outputs.FirstOrDefault()?.Path;
+
+        if (map.Count == 0 && merge.Count == 0 && project is null)
+        {
+            return string.Empty;
+        }
+
+        StringBuilder html = new();
+        html.Append("<h2>Recovery quality</h2><table><tbody>");
+
+        if (project is not null)
+        {
+            html.Append($"<tr><th>Read the code here</th><td><code>{H(project)}</code></td></tr>");
+        }
+
+        if (map.TryGetValue("markersTotal", out long markers) && markers > 0)
+        {
+            long resolved = map.GetValueOrDefault("markersResolved");
+            html.Append($"<tr><th>Addresses resolved to names</th><td>{resolved:N0} / {markers:N0}"
+                + $" ({100.0 * resolved / markers:F1}%)</td></tr>");
+            html.Append($"<tr><th>String literals written back</th><td>"
+                + $"{map.GetValueOrDefault("stringLiteralsInlined"):N0}</td></tr>");
+        }
+
+        if (merge.TryGetValue("methodsExamined", out long examined) && examined > 0)
+        {
+            long good = merge.GetValueOrDefault("bodiesAlreadyGood");
+            long replaced = merge.GetValueOrDefault("bodiesReplaced");
+            long annotated = merge.GetValueOrDefault("bodiesAnnotated");
+            long accounted = good + replaced + annotated;
+            html.Append($"<tr><th>Method bodies accounted for</th><td>{accounted:N0} / {examined:N0}"
+                + $" ({100.0 * accounted / examined:F1}%)</td></tr>");
+            html.Append($"<tr><th>&nbsp;&nbsp;recovered as C#</th><td>{good:N0}</td></tr>");
+            html.Append($"<tr><th>&nbsp;&nbsp;taken from the decompiler</th><td>{replaced:N0}</td></tr>");
+            html.Append($"<tr><th>&nbsp;&nbsp;C# kept, decompilation filed beside it</th><td>{annotated:N0}"
+                + $" (in {merge.GetValueOrDefault("companionFiles"):N0} <code>.decompiled.txt</code> files)</td></tr>");
+            html.Append($"<tr><th>&nbsp;&nbsp;still unrecovered</th><td>"
+                + $"{merge.GetValueOrDefault("bodiesUnrecovered"):N0}</td></tr>");
+        }
+        else if (merge.Count > 0)
+        {
+            html.Append("<tr><th>Method bodies</th><td>The decompiler pass produced nothing to merge; "
+                + "bodies are as Cpp2IL recovered them.</td></tr>");
+        }
+
+        return html.Append("</tbody></table>").ToString();
+    }
+
     private static string BuildHtml(AnalysisReport report)
     {
         static string H(string? value) => WebUtility.HtmlEncode(value ?? string.Empty);
@@ -89,6 +156,7 @@ public static class ReportWriter
             .Append("<h1>UnityClawer analysis report</h1>")
             .Append($"<p>Status: <strong class=\"{report.Status}\">{report.Status}</strong> · Profile: {report.Profile}</p>")
             .Append($"<p>Input: <code>{H(report.Inventory.Input.Path)}</code><br>SHA-256: <code>{H(report.Inventory.Input.Sha256)}</code></p>")
+            .Append(BuildQualitySection(report))
             .Append("<h2>Detection</h2><table><tbody>")
             .Append($"<tr><th>Unity</th><td>{report.Detection.IsUnity}</td></tr>")
             .Append($"<tr><th>Backend</th><td>{report.Detection.UnityBackend}</td></tr>")
