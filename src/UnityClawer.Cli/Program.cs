@@ -366,6 +366,7 @@ internal static class Program
         // this command, spent most of its run on output nobody reads. The pass over
         // libil2cpp is not part of this and always runs, because that one is the game.
         bool deep = false;
+        string? ghidraHeap = null;
         TimeSpan timeout = TimeSpan.FromMinutes(30);
 
         for (int index = 1; index < args.Length; index++)
@@ -401,6 +402,9 @@ internal static class Program
                 case "--deep":
                     deep = true;
                     break;
+                case "--ghidra-heap":
+                    ghidraHeap = RequireValue(args, ref index, argument);
+                    break;
                 case "-h":
                 case "--help":
                     PrintHelp();
@@ -425,6 +429,9 @@ internal static class Program
             ToolTimeout = timeout,
             IncludeNativeAnalysis = deep,
             ExhaustiveDexRecovery = deep,
+            GhidraMaxHeap = string.IsNullOrWhiteSpace(ghidraHeap)
+                ? AnalysisOptions.DefaultGhidraHeap
+                : ghidraHeap,
         };
     }
 
@@ -475,6 +482,9 @@ internal static class Program
                                          SDK libraries and re-run the DEX decompilers.
                                          Costs hours; off by default. libil2cpp is
                                          always analysed either way.
+              --ghidra-heap <size>       Heap for headless Ghidra, e.g. 4G (default: 8G).
+                                         Lower it when the machine is busy; libil2cpp
+                                         needs several GB and Ghidra fails without them.
               --resume                   Continue into an existing output directory
               -h, --help                 Show help
 

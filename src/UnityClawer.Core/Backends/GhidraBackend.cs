@@ -89,23 +89,33 @@ public sealed partial class GhidraBackend : IAnalysisBackend
             Directory.CreateDirectory(projectDirectory);
             Directory.CreateDirectory(outputDirectory);
             string logName = $"ghidra-{artifactId}.log";
-            List<string> arguments =
-            [
-                projectDirectory,
-                $"UnityClawer-{Hashing.ShortStableId(binary.Id)}",
-                "-import", binary.ExtractedPath,
-                "-overwrite",
-                "-scriptPath", context.GhidraScriptDirectory,
-            ];
+            string projectName = $"UnityClawer-{Hashing.ShortStableId(binary.Id)}";
+            bool reusable = CanReuseProject(context, projectDirectory, projectName, outputDirectory);
+            List<string> arguments = [projectDirectory, projectName];
 
-            if (isIl2Cpp && !TryAddMetadataScript(context, binary, arguments, warnings, cancellationToken))
+            if (reusable)
             {
-                // Analysing the game's own library without its metadata burns the whole
-                // budget to produce output nothing downstream can use, so it is skipped
-                // rather than run blind.
-                failures++;
-                outputs.Add(new OutputArtifact { Path = outputDirectory, Kind = "native-pseudocode", Count = 0 });
-                continue;
+                // The saved program already carries the names, signatures and types from the
+                // last run, so re-importing would spend half an hour recomputing them.
+                arguments.AddRange(["-process", Path.GetFileName(binary.ExtractedPath), "-noanalysis"]);
+                arguments.AddRange(["-scriptPath", context.GhidraScriptDirectory]);
+                warnings.Add(
+                    $"Reusing the analysed Ghidra project for {binary.ModuleId}/{binary.RelativePath}; "
+                    + "delete its folder under work/ghidra-projects to start from the binary again.");
+            }
+            else
+            {
+                arguments.AddRange(["-import", binary.ExtractedPath, "-overwrite"]);
+                arguments.AddRange(["-scriptPath", context.GhidraScriptDirectory]);
+                if (isIl2Cpp && !TryAddMetadataScript(context, binary, arguments, warnings, cancellationToken))
+                {
+                    // Analysing the game's own library without its metadata burns the whole
+                    // budget to produce output nothing downstream can use, so it is skipped
+                    // rather than run blind.
+                    failures++;
+                    outputs.Add(new OutputArtifact { Path = outputDirectory, Kind = "native-pseudocode", Count = 0 });
+                    continue;
+                }
             }
 
             arguments.AddRange(["-postScript", "ExportDecompiledFunctions.java", outputDirectory]);
@@ -204,6 +214,40 @@ public sealed partial class GhidraBackend : IAnalysisBackend
 
             yield return artifact;
         }
+    }
+
+    /// <summary>
+    /// Whether the previous run left a project worth picking up rather than rebuilding.
+    /// </summary>
+    /// <remarks>
+    /// Ghidra saves the program with everything applied to it, so a project that has already
+    /// been through the metadata pass can be reopened and exported again without repeating
+    /// the twenty-odd minutes that pass costs on libil2cpp.
+    ///
+    /// Existing decompiled output is what makes it safe to assume the pass finished. A
+    /// project whose import died halfway also leaves a <c>.gpr</c> behind, and reopening that
+    /// one would export a program with no names in it — plausible-looking output that is
+    /// silently worthless. Having written functions before is the evidence that it got past
+    /// the metadata; without that evidence the binary is imported again.
+    /// </remarks>
+    private static bool CanReuseProject(
+        AnalysisContext context,
+        string projectDirectory,
+        string projectName,
+        string outputDirectory)
+    {
+        if (!context.Options.Resume)
+        {
+            return false;
+        }
+
+        if (!File.Exists(Path.Combine(projectDirectory, $"{projectName}.gpr")))
+        {
+            return false;
+        }
+
+        return Directory.Exists(outputDirectory)
+            && Directory.EnumerateFiles(outputDirectory, "*.c", SearchOption.AllDirectories).Any();
     }
 
     /// <summary>

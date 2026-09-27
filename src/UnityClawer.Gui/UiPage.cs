@@ -127,6 +127,15 @@ internal static class UiPage
           </select>
         </div>
         <div>
+          <label>RAM cho Ghidra</label>
+          <select id="ghidraheap">
+            <option value="">8G — mặc định</option>
+            <option value="10G">10G — máy rảnh</option>
+            <option value="6G">6G</option>
+            <option value="4G">4G — máy đang bận</option>
+          </select>
+        </div>
+        <div>
           <label>Nhánh phụ (--deep)</label>
           <select id="deep">
             <option value="false">không — chỉ đục code game (khuyên dùng)</option>
@@ -264,6 +273,7 @@ $('start').onclick = async () => {
       tools: $('tools').value.trim(),
       resume: $('resume').value === 'true',
       deep: $('deep').value === 'true',
+      ghidraHeap: $('ghidraheap').value,
       timeoutMinutes: parseInt($('timeout').value || '60', 10)
     })
   });

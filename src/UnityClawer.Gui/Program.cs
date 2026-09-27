@@ -110,6 +110,12 @@ internal static class Program
 				arguments.Add("--deep");
 			}
 
+			if (!string.IsNullOrWhiteSpace(request.GhidraHeap))
+			{
+				arguments.Add("--ghidra-heap");
+				arguments.Add(request.GhidraHeap);
+			}
+
 			await State.StartAsync(workspaceRoot, arguments, output);
 			return Results.Json(new { started = true, output });
 		});
@@ -272,6 +278,7 @@ internal sealed record RunRequest(
 	string? Tools,
 	bool Resume,
 	bool Deep,
+	string? GhidraHeap,
 	int TimeoutMinutes);
 
 internal sealed class RunState

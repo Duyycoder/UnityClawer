@@ -93,7 +93,13 @@ public sealed partial class RecoveredBodyMerger
 
             string[] lines = File.ReadAllText(file).Replace("\r\n", "\n").Split('\n');
             List<TranslatedBody> companions = [];
-            bool changed = MergeLines(lines, statistics, companions, out string merged);
+
+            // The companion is named after the file, not the type: one file often declares
+            // several types — an enum or a helper beside the main class — and naming the
+            // pointer after the declaring type sent 46 of this game's 1,447 pointers to a
+            // file that was never written.
+            string companionName = Path.GetFileNameWithoutExtension(relative) + ".decompiled.txt";
+            bool changed = MergeLines(lines, statistics, companions, companionName, out string merged);
             File.WriteAllText(destination, merged);
             statistics.FilesProcessed++;
             if (changed)
@@ -144,6 +150,7 @@ public sealed partial class RecoveredBodyMerger
         string[] lines,
         BodyMergeStatistics statistics,
         List<TranslatedBody> companions,
+        string companionName,
         out string merged)
     {
         StringBuilder output = new();
@@ -162,7 +169,7 @@ public sealed partial class RecoveredBodyMerger
         {
             string line = lines[index];
 
-            if (TryMergeMethod(lines, ref index, namespaceName, scope, statistics, companions, output))
+            if (TryMergeMethod(lines, ref index, namespaceName, scope, statistics, companions, companionName, output))
             {
                 changed = true;
                 continue;
@@ -217,6 +224,7 @@ public sealed partial class RecoveredBodyMerger
         List<string> scope,
         BodyMergeStatistics statistics,
         List<TranslatedBody> companions,
+        string companionName,
         StringBuilder output)
     {
         Match declaration = MethodDeclaration().Match(lines[index]);
@@ -283,8 +291,8 @@ public sealed partial class RecoveredBodyMerger
         companions.Add(translated);
         output.Append(indent)
             .Append("// Partly unrecovered. What the compiled method does is in ")
-            .Append(declaringType.Split('.')[^1])
-            .Append(".decompiled.txt\n")
+            .Append(companionName)
+            .Append('\n')
             .Append(lines[index]).Append('\n');
 
         // Only the declaration line has been consumed. The caller's loop advances past it,

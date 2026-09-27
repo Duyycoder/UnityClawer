@@ -38,7 +38,16 @@ public sealed record AnalysisOptions
     /// still. The default here assumes the 16 GB that is now ordinary on a development
     /// machine and leaves the rest to the OS.
     /// </remarks>
-    public string GhidraMaxHeap { get; init; } = "8G";
+    public string GhidraMaxHeap { get; init; } = DefaultGhidraHeap;
+
+    /// <summary>
+    /// The heap to ask headless Ghidra for when the caller does not say.
+    /// </summary>
+    /// <remarks>
+    /// Named so the command line can fall back to it without restating the number, which is
+    /// the sort of duplicate that drifts apart the first time one of the two is changed.
+    /// </remarks>
+    public const string DefaultGhidraHeap = "8G";
 
     /// <summary>
     /// Runs the extra DEX passes: the alternate jadx decompilation modes and the
