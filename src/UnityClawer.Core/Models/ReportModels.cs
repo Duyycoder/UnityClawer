@@ -51,4 +51,7 @@ public sealed record AnalysisReport
     public List<ToolAvailability> Tools { get; init; } = [];
     public List<BackendResult> Backends { get; init; } = [];
     public List<string> Warnings { get; init; } = [];
+
+    /// <summary>What the output is missing and how to get it; derived from <see cref="Backends"/>.</summary>
+    public List<Reporting.Limitation> Limitations => Reporting.LimitationAdvisor.Derive(Backends);
 }

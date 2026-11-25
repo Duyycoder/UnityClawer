@@ -145,6 +145,48 @@ public static class ReportWriter
         return html.Append("</tbody></table>").ToString();
     }
 
+    private static string BuildLimitationsSection(AnalysisReport report)
+    {
+        static string H(string? value) => WebUtility.HtmlEncode(value ?? string.Empty);
+        List<Limitation> limitations = report.Limitations;
+        if (limitations.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        StringBuilder html = new("<h2>Limitations</h2><table><thead><tr><th>Stage</th><th>What is missing</th><th>How to get it</th></tr></thead><tbody>");
+        foreach (Limitation limitation in limitations)
+        {
+            string count = limitation.Count is { } value ? $" ({value:N0})" : string.Empty;
+            html.Append($"<tr><td>{H(limitation.Stage)}</td><td>{H(limitation.Reason)}{count}</td><td>{H(limitation.Remedy)}</td></tr>");
+        }
+
+        return html.Append("</tbody></table>").ToString();
+    }
+
+    private static string BuildPackageSection(AnalysisReport report)
+    {
+        BackendResult? facts = report.Backends.FirstOrDefault(backend => backend.Id == "package-facts");
+        if (facts is null || facts.Metrics.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        string path = WebUtility.HtmlEncode(facts.Outputs.FirstOrDefault()?.Path ?? string.Empty);
+        StringBuilder html = new("<h2>Package facts</h2><table><tbody>");
+        foreach ((string label, string key) in new[]
+                 {
+                     ("Signing certificates", "signingCertificates"), ("Exported components", "exportedComponents"),
+                     ("Permissions", "permissions"), ("Native libraries", "nativeLibraries"),
+                     ("Static JNI exports (Java_*)", "javaExports"), ("Libraries with JNI_OnLoad", "librariesWithJniOnLoad"),
+                 })
+        {
+            html.Append($"<tr><th>{label}</th><td>{facts.Metrics.GetValueOrDefault(key):N0}</td></tr>");
+        }
+
+        return html.Append($"<tr><th>Details</th><td><code>{path}</code></td></tr></tbody></table>").ToString();
+    }
+
     private static string BuildHtml(AnalysisReport report)
     {
         static string H(string? value) => WebUtility.HtmlEncode(value ?? string.Empty);
@@ -157,6 +199,8 @@ public static class ReportWriter
             .Append($"<p>Status: <strong class=\"{report.Status}\">{report.Status}</strong> · Profile: {report.Profile}</p>")
             .Append($"<p>Input: <code>{H(report.Inventory.Input.Path)}</code><br>SHA-256: <code>{H(report.Inventory.Input.Sha256)}</code></p>")
             .Append(BuildQualitySection(report))
+            .Append(BuildLimitationsSection(report))
+            .Append(BuildPackageSection(report))
             .Append("<h2>Detection</h2><table><tbody>")
             .Append($"<tr><th>Unity</th><td>{report.Detection.IsUnity}</td></tr>")
             .Append($"<tr><th>Backend</th><td>{report.Detection.UnityBackend}</td></tr>")

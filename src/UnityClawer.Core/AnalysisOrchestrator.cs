@@ -78,6 +78,8 @@ public sealed class AnalysisOrchestrator
         IAnalysisBackend[] backends =
         [
             new ApktoolBackend(),
+            // Reads apktool's decoded manifest, so it follows it.
+            new PackageFactsBackend(),
             new JadxBackend(),
             new JvmFallbackBackend(),
             new IlSpyBackend(),
