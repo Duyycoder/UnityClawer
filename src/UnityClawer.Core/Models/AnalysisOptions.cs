@@ -50,6 +50,13 @@ public sealed record AnalysisOptions
     public const string DefaultGhidraHeap = "8G";
 
     /// <summary>
+    /// Parallel decompilers for the libil2cpp export; null lets the script choose (half the
+    /// cores, at most four). Each one is a process holding the whole type archive, so fewer
+    /// workers trade time for memory.
+    /// </summary>
+    public int? GhidraDecompileWorkers { get; init; }
+
+    /// <summary>
     /// Runs the extra DEX passes: the alternate jadx decompilation modes and the
     /// DEX-to-JVM fallback. They exist to squeeze more out of Java code, so they earn
     /// their cost on an Android app and not on a Unity game, where the DEX holds the

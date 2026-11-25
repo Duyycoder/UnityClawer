@@ -378,6 +378,7 @@ internal static class Program
         bool deep = false;
         string? mapping = null;
         string? ghidraHeap = null;
+        int? ghidraWorkers = null;
         TimeSpan timeout = TimeSpan.FromMinutes(30);
 
         for (int index = 1; index < args.Length; index++)
@@ -416,6 +417,12 @@ internal static class Program
                 case "--deep":
                     deep = true;
                     break;
+                case "--ghidra-workers":
+                    string workersValue = RequireValue(args, ref index, argument);
+                    ghidraWorkers = int.TryParse(workersValue, out int parsedWorkers) && parsedWorkers > 0
+                        ? parsedWorkers
+                        : throw new ArgumentException("--ghidra-workers must be a positive integer.");
+                    break;
                 case "--ghidra-heap":
                     ghidraHeap = RequireValue(args, ref index, argument);
                     break;
@@ -444,6 +451,7 @@ internal static class Program
             IncludeNativeAnalysis = deep,
             ExhaustiveDexRecovery = deep,
             MappingPath = mapping,
+            GhidraDecompileWorkers = ghidraWorkers,
             GhidraMaxHeap = string.IsNullOrWhiteSpace(ghidraHeap)
                 ? AnalysisOptions.DefaultGhidraHeap
                 : ghidraHeap,
@@ -504,6 +512,8 @@ internal static class Program
                                          SDK libraries and re-run the DEX decompilers.
                                          Costs hours; off by default. libil2cpp is
                                          always analysed either way.
+              --ghidra-workers <n>       Parallel decompilers for libil2cpp (default: half
+                                         the cores, at most 4). Fewer uses less memory.
               --ghidra-heap <size>       Heap for headless Ghidra, e.g. 4G (default: 8G).
                                          Lower it when the machine is busy; libil2cpp
                                          needs several GB and Ghidra fails without them.

@@ -128,6 +128,10 @@ public sealed partial class GhidraBackend : IAnalysisBackend
                 // title is under a tenth of that.
                 string? ownedTypes = TryWriteOwnedTypeList(context, binary, warnings);
                 arguments.Add(ownedTypes ?? "managed-only");
+                if (context.Options.GhidraDecompileWorkers is int workers)
+                {
+                    arguments.Add($"workers:{workers}");
+                }
             }
             ProcessResult process = await BackendUtilities.RunToolAsync(
                 context,
