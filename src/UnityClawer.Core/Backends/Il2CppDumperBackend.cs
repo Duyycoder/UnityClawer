@@ -34,6 +34,14 @@ public sealed class Il2CppDumperBackend : IAnalysisBackend
             string pairId = Il2CppPairing.OutputId(pair.Binary);
             string outputDirectory = Path.Combine(context.OutputDirectory, "unity_il2cpp", "il2cppdumper", pairId);
             Directory.CreateDirectory(outputDirectory);
+
+            // Success is judged partly by these files existing, so a previous run's copies
+            // must not be able to vouch for this one.
+            foreach (string stale in new[] { "script.json", "dump.cs", "il2cpp.h", "stringliteral.json" })
+            {
+                File.Delete(Path.Combine(outputDirectory, stale));
+            }
+
             string logName = $"il2cppdumper-{pairId}.log";
             ProcessResult process = await BackendUtilities.RunToolAsync(
                 context,
@@ -50,6 +58,17 @@ public sealed class Il2CppDumperBackend : IAnalysisBackend
             if (!process.TimedOut && process.ExitCode == 0)
             {
                 successes++;
+            }
+            else if (!process.TimedOut
+                && File.Exists(Path.Combine(outputDirectory, "script.json"))
+                && File.Exists(Path.Combine(outputDirectory, "dump.cs")))
+            {
+                // A stock install has "RequireAnyKey": true, so the tool finishes the dump and
+                // then crashes waiting for a key on redirected input. The files it wrote are
+                // complete; the exit code describes the pause, not the dump.
+                successes++;
+                warnings.Add($"Il2CppDumper exited {process.ExitCode} for {pairId} after writing its output; "
+                    + "set RequireAnyKey to false in its config.json to silence this.");
             }
             else
             {

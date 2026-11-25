@@ -297,6 +297,15 @@ foreach ($requirement in $selected) {
     $ok = $false
     try {
         $ok = Install-Requirement $requirement
+        if ($ok -and $requirement.id -eq 'il2cppdumper') {
+            # Stock config waits for a key after dumping, which crashes on redirected input.
+            $dumperConfig = Join-Path $toolsAbs (Join-Path $requirement.extractTo 'config.json')
+            if (Test-Path $dumperConfig) {
+                $config = Get-Content $dumperConfig -Raw | ConvertFrom-Json
+                $config.RequireAnyKey = $false
+                $config | ConvertTo-Json | Set-Content -Path $dumperConfig -Encoding utf8
+            }
+        }
     }
     catch {
         Write-Warn $_.Exception.Message
