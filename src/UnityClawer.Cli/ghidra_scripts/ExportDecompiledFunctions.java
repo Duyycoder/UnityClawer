@@ -26,8 +26,17 @@ import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.PrintWriter;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class ExportDecompiledFunctions extends GhidraScript {
     /**
@@ -40,14 +49,14 @@ public class ExportDecompiledFunctions extends GhidraScript {
     @Override
     protected void run() throws Exception {
         String[] args = getScriptArgs();
-        if (args.length < 1 || args.length > 2) {
+        if (args.length < 1 || args.length > 3) {
             throw new IllegalArgumentException(
-                "Expected: <output-directory> [managed-only | <owned-types-file>]");
+                "Expected: <output-directory> [managed-only | <owned-types-file>] [workers:N]");
         }
 
-        boolean managedOnly = args.length == 2 && "managed-only".equals(args[1]);
+        boolean managedOnly = args.length >= 2 && "managed-only".equals(args[1]);
         Set<String> ownedTypes = null;
-        if (args.length == 2 && !managedOnly) {
+        if (args.length >= 2 && !managedOnly) {
             ownedTypes = new HashSet<>(java.nio.file.Files.readAllLines(java.nio.file.Paths.get(args[1])));
             ownedTypes.remove("");
             println("Restricting export to " + ownedTypes.size() + " application-declared types.");
@@ -59,65 +68,129 @@ public class ExportDecompiledFunctions extends GhidraScript {
         }
 
         File indexFile = new File(outputDirectory, "functions.tsv");
-        try (PrintWriter index = new PrintWriter(new BufferedWriter(new FileWriter(indexFile)))) {
-            index.println("address\tname\tstatus\tfile");
-            DecompInterface decompiler = new DecompInterface();
-            decompiler.toggleCCode(true);
-            decompiler.toggleSyntaxTree(true);
-            if (!decompiler.openProgram(currentProgram)) {
-                throw new IllegalStateException("Ghidra decompiler could not open the current program.");
+        List<Function> selected = new ArrayList<>();
+        List<String> lines = Collections.synchronizedList(new ArrayList<>());
+        long skipped = 0;
+        long reused = 0;
+        FunctionIterator functions = currentProgram.getFunctionManager().getFunctions(true);
+        while (functions.hasNext()) {
+            monitor.checkCancelled();
+            Function function = functions.next();
+            String name = function.getName();
+            int separator = name.indexOf(IL2CPP_SEPARATOR);
+            if ((managedOnly || ownedTypes != null) && separator <= 0
+                || ownedTypes != null && !isOwned(ownedTypes, name.substring(0, separator))) {
+                skipped++;
+                continue;
             }
 
-            try {
-                FunctionIterator functions = currentProgram.getFunctionManager().getFunctions(true);
-                long skipped = 0;
-                while (functions.hasNext()) {
-                    monitor.checkCancelled();
-                    Function function = functions.next();
-                    String address = function.getEntryPoint().toString();
-                    String name = function.getName();
-                    int separator = name.indexOf(IL2CPP_SEPARATOR);
-                    if ((managedOnly || ownedTypes != null) && separator <= 0) {
-                        skipped++;
-                        continue;
-                    }
+            // A file already written by an earlier, interrupted run is kept: decompiling the
+            // game's methods takes hours, and a timeout should not cost the part that finished.
+            File outputFile = outputFile(outputDirectory, function);
+            if (outputFile.exists()) {
+                reused++;
+                lines.add(indexLine(function, "ok", relative(outputDirectory, outputFile)));
+                continue;
+            }
+            selected.add(function);
+        }
 
-                    if (ownedTypes != null && !isOwned(ownedTypes, name.substring(0, separator))) {
-                        skipped++;
-                        continue;
-                    }
+        int workers = workerCount(args);
+        println("Decompiling " + selected.size() + " functions on " + workers + " workers ("
+            + reused + " already exported, " + skipped + " outside the application).");
 
-                    File directory = groupDirectory(outputDirectory, name);
-                    if (!directory.exists() && !directory.mkdirs()) {
-                        directory = outputDirectory;
+        // One decompiler per worker, the same arrangement Ghidra's ParallelDecompiler uses; the
+        // count is explicit because each decompiler process holds the whole type archive.
+        ExecutorService pool = Executors.newFixedThreadPool(workers);
+        ThreadLocal<DecompInterface> decompilers = new ThreadLocal<>();
+        List<DecompInterface> opened = Collections.synchronizedList(new ArrayList<>());
+        AtomicLong done = new AtomicLong();
+        long startedAt = System.currentTimeMillis();
+        try {
+            List<Future<?>> futures = new ArrayList<>();
+            for (Function function : selected) {
+                futures.add(pool.submit(() -> {
+                    if (monitor.isCancelled()) {
+                        return;
                     }
-                    String fileName = sanitize(name) + "_" + sanitize(address) + ".c";
-                    File outputFile = new File(directory, fileName);
-
-                    try {
-                        DecompileResults results = decompiler.decompileFunction(function, 60, monitor);
-                        if (results.decompileCompleted() && results.getDecompiledFunction() != null) {
-                            try (PrintWriter writer = new PrintWriter(new BufferedWriter(new FileWriter(outputFile)))) {
-                                writer.println("/* Function: " + name + " @ " + address + " */");
-                                writer.println(results.getDecompiledFunction().getC());
-                            }
-                            index.println(address + "\t" + tsv(name) + "\tok\t"
-                                + relative(outputDirectory, outputFile));
-                        } else {
-                            index.println(address + "\t" + tsv(name) + "\tfailed\t");
-                        }
-                    } catch (Exception exception) {
-                        index.println(address + "\t" + tsv(name) + "\terror:" + tsv(exception.getMessage()) + "\t");
+                    DecompInterface decompiler = decompilers.get();
+                    if (decompiler == null) {
+                        decompiler = new DecompInterface();
+                        decompiler.toggleCCode(true);
+                        decompiler.toggleSyntaxTree(true);
+                        decompiler.openProgram(currentProgram);
+                        decompilers.set(decompiler);
+                        opened.add(decompiler);
                     }
-                }
-
-                if (skipped > 0) {
-                    println("Skipped " + skipped + " functions with no managed name.");
-                }
-            } finally {
+                    lines.add(decompileOne(decompiler, function, outputDirectory));
+                    long count = done.incrementAndGet();
+                    if (count % 500 == 0) {
+                        long seconds = Math.max(1, (System.currentTimeMillis() - startedAt) / 1000);
+                        println("  ... " + count + "/" + selected.size() + " decompiled, " + seconds + "s elapsed.");
+                    }
+                }));
+            }
+            for (Future<?> future : futures) {
+                future.get();
+            }
+        } finally {
+            pool.shutdownNow();
+            for (DecompInterface decompiler : opened) {
                 decompiler.dispose();
             }
         }
+
+        try (PrintWriter index = new PrintWriter(new BufferedWriter(new FileWriter(indexFile)))) {
+            index.println("address\tname\tstatus\tfile");
+            synchronized (lines) {
+                for (String line : lines) {
+                    index.println(line);
+                }
+            }
+        }
+    }
+
+    /** Decompiles one function to its file, written whole or not at all. Never throws. */
+    private String decompileOne(DecompInterface decompiler, Function function, File outputDirectory) {
+        File outputFile = outputFile(outputDirectory, function);
+        try {
+            DecompileResults results = decompiler.decompileFunction(function, 60, monitor);
+            if (!results.decompileCompleted() || results.getDecompiledFunction() == null) {
+                return indexLine(function, "failed", "");
+            }
+
+            File directory = outputFile.getParentFile();
+            if (!directory.exists()) {
+                directory.mkdirs();
+            }
+            File temporary = new File(directory, outputFile.getName() + ".tmp");
+            try (PrintWriter writer = new PrintWriter(new BufferedWriter(new FileWriter(temporary)))) {
+                writer.println("/* Function: " + function.getName() + " @ " + function.getEntryPoint() + " */");
+                writer.println(results.getDecompiledFunction().getC());
+            }
+            Files.move(temporary.toPath(), outputFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            return indexLine(function, "ok", relative(outputDirectory, outputFile));
+        } catch (Exception exception) {
+            return indexLine(function, "error:" + tsv(exception.getMessage()), "");
+        }
+    }
+
+    private static File outputFile(File outputDirectory, Function function) {
+        String name = function.getName();
+        String fileName = sanitize(name) + "_" + sanitize(function.getEntryPoint().toString()) + ".c";
+        return new File(groupDirectory(outputDirectory, name), fileName);
+    }
+
+    private static String indexLine(Function function, String status, String file) {
+        return function.getEntryPoint() + "\t" + tsv(function.getName()) + "\t" + status + "\t" + file;
+    }
+
+    /** "workers:N" as the third argument; otherwise half the cores, at most four. */
+    private static int workerCount(String[] args) {
+        if (args.length == 3 && args[2].startsWith("workers:")) {
+            return Math.max(1, Integer.parseInt(args[2].substring("workers:".length())));
+        }
+        return Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
     }
 
     /**
