@@ -57,6 +57,12 @@ public sealed record AnalysisOptions
     /// </summary>
     public bool ExhaustiveDexRecovery { get; init; } = true;
 
+    /// <summary>
+    /// R8/ProGuard <c>mapping.txt</c> from the same build, used to give jadx the original
+    /// Java names. Only meaningful for a package whose build output you have.
+    /// </summary>
+    public string? MappingPath { get; init; }
+
     public ExtractionLimits ExtractionLimits { get; init; } = new();
 }
 

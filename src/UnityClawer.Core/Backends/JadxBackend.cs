@@ -30,6 +30,14 @@ public sealed class JadxBackend : IAnalysisBackend
         };
         List<OutputArtifact> outputs = [];
         List<string> warnings = [];
+        string? tinyMapping = null;
+        if (context.Options.MappingPath is { } mapping)
+        {
+            tinyMapping = Path.Combine(context.WorkDirectory, "proguard-mapping.tiny");
+            int classes = Android.ProguardMappingConverter.Convert(mapping, tinyMapping);
+            warnings.Add($"Applied {classes:N0} class renames from {mapping}.");
+        }
+
         int successes = 0;
         int failures = 0;
         bool anyTimeout = false;
@@ -59,6 +67,7 @@ public sealed class JadxBackend : IAnalysisBackend
                     "--decompilation-mode", mode,
                     "--comments-level", "debug",
                     "--show-bad-code",
+                    .. (tinyMapping is null ? [] : new[] { "--mappings-path", tinyMapping }),
                     .. moduleDexFiles.Select(dex => dex.ExtractedPath),
                 ];
                 ProcessResult process = await BackendUtilities.RunToolAsync(
