@@ -28,6 +28,9 @@ public sealed class Il2CppScriptIndex
     /// <summary>Compiled method entry points.</summary>
     public Dictionary<ulong, string> Methods { get; } = [];
 
+    /// <summary>The C prototype of each compiled method, which is what tells overloads apart.</summary>
+    public Dictionary<ulong, string> MethodSignatures { get; } = [];
+
     public int Count => Strings.Count + Metadata.Count + MetadataMethods.Count + Methods.Count;
 
     public static Il2CppScriptIndex Load(string scriptJsonPath)
@@ -61,13 +64,17 @@ public sealed class Il2CppScriptIndex
             }
 
             bool preferValue = property == "ScriptString";
-            ReadEntries(ref reader, target, preferValue);
+            ReadEntries(ref reader, target, preferValue, property == "ScriptMethod" ? index.MethodSignatures : null);
         }
 
         return index;
     }
 
-    private static void ReadEntries(ref Utf8JsonReader reader, Dictionary<ulong, string> target, bool preferValue)
+    private static void ReadEntries(
+        ref Utf8JsonReader reader,
+        Dictionary<ulong, string> target,
+        bool preferValue,
+        Dictionary<ulong, string>? signatures)
     {
         if (!reader.Read() || reader.TokenType != JsonTokenType.StartArray)
         {
@@ -78,6 +85,7 @@ public sealed class Il2CppScriptIndex
         {
             ulong address = 0;
             string? text = null;
+            string? signature = null;
             while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
             {
                 string field = reader.GetString() ?? string.Empty;
@@ -88,6 +96,9 @@ public sealed class Il2CppScriptIndex
                         address = reader.TokenType == JsonTokenType.Number && reader.TryGetUInt64(out ulong parsed)
                             ? parsed
                             : 0;
+                        break;
+                    case "Signature" when signatures is not null:
+                        signature = reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
                         break;
                     case "Value" when preferValue:
                     case "Name" when !preferValue:
@@ -102,6 +113,10 @@ public sealed class Il2CppScriptIndex
             if (address != 0 && text is not null)
             {
                 target[address] = text;
+                if (signature is not null)
+                {
+                    signatures![address] = signature;
+                }
             }
         }
     }

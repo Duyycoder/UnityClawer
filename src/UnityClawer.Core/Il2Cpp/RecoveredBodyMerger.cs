@@ -248,7 +248,8 @@ public sealed partial class RecoveredBodyMerger
             declaringType = $"{namespaceName}.{declaringType}";
         }
 
-        TranslatedBody? translated = bodies.Find(declaringType, declaration.Groups["name"].Value);
+        TranslatedBody? translated = bodies.Find(
+            declaringType, declaration.Groups["name"].Value, declaration.Groups["parameters"].Value);
         BodyDisposition disposition = Classify(body, translated);
         if (disposition == BodyDisposition.Keep)
         {

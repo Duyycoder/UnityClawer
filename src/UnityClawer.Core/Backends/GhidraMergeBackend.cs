@@ -59,9 +59,14 @@ public sealed partial class GhidraMergeBackend : IAnalysisBackend
         }
 
         Il2CppNameMap names = Il2CppNameMap.Load(scriptJson, cancellationToken);
-        GhidraSymbolTable? symbols = TryBuildSymbolTable(pair, scriptJson, decompiled, warnings);
+        Il2CppScriptIndex script = Il2CppScriptIndex.Load(scriptJson);
+        ulong? imageBase = GhidraSymbolTable.MeasureImageBase(ReadExportedAddresses(decompiled), script);
+        GhidraSymbolTable? symbols = imageBase is null ? null : TryBuildSymbolTable(pair, scriptJson, script, imageBase.Value, warnings);
         GhidraBodyIndex index = GhidraBodyIndex.Build(
-            decompiled, new GhidraBodyTranslator(names, symbols), cancellationToken);
+            decompiled,
+            new GhidraBodyTranslator(names, symbols),
+            cancellationToken,
+            imageBase is null ? null : OverloadSource.From(script, imageBase.Value));
         BodyMergeStatistics statistics = new RecoveredBodyMerger(index).MergeDirectory(mapped, merged, cancellationToken);
 
         outputs.Add(new OutputArtifact { Path = merged, Kind = "csharp-merged", Count = statistics.FilesProcessed });
@@ -104,6 +109,7 @@ public sealed partial class GhidraMergeBackend : IAnalysisBackend
                 ["bodiesUnrecovered"] = statistics.MethodsWithoutBody,
                 ["companionFiles"] = statistics.CompanionFilesWritten,
                 ["decompiledMethodsAvailable"] = index.Count,
+                ["overloadsResolvedBySignature"] = index.OverloadsResolved,
             },
         });
     }
@@ -115,7 +121,8 @@ public sealed partial class GhidraMergeBackend : IAnalysisBackend
     private static GhidraSymbolTable? TryBuildSymbolTable(
         Il2CppPair pair,
         string scriptJson,
-        string decompiled,
+        Il2CppScriptIndex script,
+        ulong imageBase,
         List<string> warnings)
     {
         string dumpCs = Path.Combine(Path.GetDirectoryName(scriptJson)!, "dump.cs");
@@ -126,17 +133,10 @@ public sealed partial class GhidraMergeBackend : IAnalysisBackend
 
         try
         {
-            Il2CppScriptIndex script = Il2CppScriptIndex.Load(scriptJson);
-            ulong? imageBase = GhidraSymbolTable.MeasureImageBase(ReadExportedAddresses(decompiled), script);
-            if (imageBase is null)
-            {
-                return null;
-            }
-
             using ElfImage image = ElfImage.Load(pair.Binary.ExtractedPath);
             return new GhidraSymbolTable(
                 new Il2CppMarkerResolver(image, script, Il2CppTypeLayout.Load(dumpCs)),
-                imageBase.Value);
+                imageBase);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException)
         {
