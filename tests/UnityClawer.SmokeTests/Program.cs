@@ -29,6 +29,9 @@ internal static class Program
             await TestReportShowsRecoveryQualityAsync(root);
             TestGhidraBodyTranslation(root);
             TestProjectEmit(root);
+            AiRewriteSmokeTests.Run();
+            PackageFactsSmokeTests.Run(root);
+            OverloadMatcherSmokeTests.Run();
             Console.WriteLine("All smoke tests passed.");
             return 0;
         }

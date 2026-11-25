@@ -3,4 +3,8 @@
     <RootNamespace>UnityClawer.Core</RootNamespace>
     <AssemblyName>UnityClawer.Core</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Anthropic" Version="13.14.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
+  </ItemGroup>
 </Project>

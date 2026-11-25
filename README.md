@@ -108,6 +108,23 @@ dotnet run --project .\src\UnityClawer.Cli -- map-il2cpp `
   -o ripped\unity_il2cpp\mapped_csharp\<pair>\Assembly-CSharp
 ```
 
+### Reconstruct logic with Claude (optional)
+
+Methods the pipeline could only recover as machine code are flagged in `project/game`. `ai-rewrite`
+sends each such file, together with its `.decompiled.txt`, to the Claude API and writes a copy with
+those bodies rewritten as C#:
+
+```powershell
+$env:ANTHROPIC_API_KEY = "..."
+dotnet run --project .\src\UnityClawer.Cli -- ai-rewrite <output>\project\game --max-files 20
+```
+
+The output goes to `game-ai/` next to the source, which is never modified. A rewritten body is only
+accepted if its declaration matches a flagged one exactly and it parses as C#; each carries an
+`// AI-reconstructed` comment, because parsing does not prove the logic is right. Answers are cached,
+so re-running only pays for files not yet answered. The decompiled code is uploaded to Anthropic:
+use this only on packages you are authorized to analyze.
+
 ## Tool resolution
 
 Every command looks for `tools.local.json` beside the binary and upward from the working

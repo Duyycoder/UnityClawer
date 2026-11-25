@@ -27,6 +27,11 @@ internal static class Program
             return RunMapIl2Cpp(args[1..]);
         }
 
+        if (string.Equals(args[0], "ai-rewrite", StringComparison.OrdinalIgnoreCase))
+        {
+            return await AiRewriteCommand.RunAsync(args[1..]);
+        }
+
         if (string.Equals(args[0], "rip", StringComparison.OrdinalIgnoreCase))
         {
             return await RunRipAsync(args[1..]);
@@ -102,6 +107,7 @@ internal static class Program
         string? output = null;
         string? toolManifest = null;
         bool deep = false;
+        string? mapping = null;
 
         try
         {
@@ -116,6 +122,9 @@ internal static class Program
                         break;
                     case "--tools":
                         toolManifest = RequireValue(args, ref index, argument);
+                        break;
+                    case "--mapping":
+                        mapping = RequireExistingFile(RequireValue(args, ref index, argument), argument);
                         break;
                     case "--deep":
                         deep = true;
@@ -163,6 +172,7 @@ internal static class Program
             ToolManifestPath = toolManifest,
             IncludeNativeAnalysis = deep,
             ExhaustiveDexRecovery = deep,
+            MappingPath = mapping,
         };
 
         try
@@ -366,6 +376,7 @@ internal static class Program
         // this command, spent most of its run on output nobody reads. The pass over
         // libil2cpp is not part of this and always runs, because that one is the game.
         bool deep = false;
+        string? mapping = null;
         string? ghidraHeap = null;
         TimeSpan timeout = TimeSpan.FromMinutes(30);
 
@@ -399,6 +410,9 @@ internal static class Program
                 case "--resume":
                     resume = true;
                     break;
+                case "--mapping":
+                    mapping = RequireExistingFile(RequireValue(args, ref index, argument), argument);
+                    break;
                 case "--deep":
                     deep = true;
                     break;
@@ -429,13 +443,17 @@ internal static class Program
             ToolTimeout = timeout,
             IncludeNativeAnalysis = deep,
             ExhaustiveDexRecovery = deep,
+            MappingPath = mapping,
             GhidraMaxHeap = string.IsNullOrWhiteSpace(ghidraHeap)
                 ? AnalysisOptions.DefaultGhidraHeap
                 : ghidraHeap,
         };
     }
 
-    private static string RequireValue(string[] args, ref int index, string option)
+    private static string RequireExistingFile(string path, string option) =>
+        File.Exists(path) ? Path.GetFullPath(path) : throw new ArgumentException($"{option}: file not found: {path}");
+
+    internal static string RequireValue(string[] args, ref int index, string option)
     {
         if (++index >= args.Length)
         {
@@ -445,7 +463,7 @@ internal static class Program
         return args[index];
     }
 
-    private static void PrintHelp()
+    internal static void PrintHelp()
     {
         Console.WriteLine(
             """
@@ -455,6 +473,7 @@ internal static class Program
               unityclawer rip <input> [-o <output>]
               unityclawer analyze <input> -o <output> [options]
               unityclawer map-il2cpp --binary <libil2cpp.so> --dumper <dir> --source <dir> -o <dir>
+              unityclawer ai-rewrite <output>/project/game [-o <dir>] [options]
 
             Inputs:
               .apk, .aab, .apks, .xapk, .apkm, .obb, .zip, or an extracted folder
@@ -465,6 +484,8 @@ internal static class Program
               Output defaults to <input>-recovered next to the input, and re-running the
               same command continues an interrupted run.
                 -o, --output <dir>       Where to write (default: <input>-recovered)
+                --mapping <mapping.txt>  R8/ProGuard mapping from the same build; jadx
+                                         then shows the original Java names
                 --deep                   Also run the branches that do not feed the C#
                                          output: Ghidra over the bundled SDK libraries,
                                          the extra jadx modes and the DEX-to-JVM
@@ -478,6 +499,7 @@ internal static class Program
               --profile <mode>           max (default), balanced, or fast
               --tools <json>             Tool command/checksum manifest
               --timeout-minutes <n>      Per-process timeout (default: 30)
+              --mapping <mapping.txt>    Same as for rip
               --deep                     Same as for rip: also disassemble the bundled
                                          SDK libraries and re-run the DEX decompilers.
                                          Costs hours; off by default. libil2cpp is
@@ -493,6 +515,16 @@ internal static class Program
               --dumper <dir>             Il2CppDumper output (script.json, dump.cs)
               --source <dir>             Recovered C# to map
               -o, --output <dir>         Destination for the mapped C#
+
+            ai-rewrite — reconstruct flagged method bodies with Claude:
+              Sends each game file whose methods are still machine-code bodies, plus its
+              .decompiled.txt, to the Claude API and writes a copy with rewritten bodies.
+              The source folder is not modified. Needs ANTHROPIC_API_KEY (or ant auth).
+              Code is uploaded to Anthropic: use only on packages you may analyze.
+                -o, --output <dir>       Destination (default: <source>-ai next to it)
+                --model <id>             Claude model (default: claude-opus-5-5)
+                --max-files <n>          Stop after n files, to try it out cheaply
+                --concurrency <n>        Parallel requests (default: 4)
 
             Exit codes:
               0 success, 2 partial success, 1 failure, 64 usage error, 130 cancelled
