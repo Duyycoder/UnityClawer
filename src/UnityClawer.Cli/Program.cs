@@ -379,6 +379,7 @@ internal static class Program
         string? mapping = null;
         string? ghidraHeap = null;
         int? ghidraWorkers = null;
+        int? ghidraMaxCpu = null;
         TimeSpan timeout = TimeSpan.FromMinutes(30);
 
         for (int index = 1; index < args.Length; index++)
@@ -417,6 +418,12 @@ internal static class Program
                 case "--deep":
                     deep = true;
                     break;
+                case "--ghidra-max-cpu":
+                    string cpuValue = RequireValue(args, ref index, argument);
+                    ghidraMaxCpu = int.TryParse(cpuValue, out int parsedCpu) && parsedCpu > 0
+                        ? parsedCpu
+                        : throw new ArgumentException("--ghidra-max-cpu must be a positive integer.");
+                    break;
                 case "--ghidra-workers":
                     string workersValue = RequireValue(args, ref index, argument);
                     ghidraWorkers = int.TryParse(workersValue, out int parsedWorkers) && parsedWorkers > 0
@@ -452,6 +459,7 @@ internal static class Program
             ExhaustiveDexRecovery = deep,
             MappingPath = mapping,
             GhidraDecompileWorkers = ghidraWorkers,
+            GhidraMaxCpu = ghidraMaxCpu,
             GhidraMaxHeap = string.IsNullOrWhiteSpace(ghidraHeap)
                 ? AnalysisOptions.DefaultGhidraHeap
                 : ghidraHeap,
@@ -512,6 +520,8 @@ internal static class Program
                                          SDK libraries and re-run the DEX decompilers.
                                          Costs hours; off by default. libil2cpp is
                                          always analysed either way.
+              --ghidra-max-cpu <n>       Cores Ghidra's auto-analysis may use (default: all).
+                                         Each runs a decompiler process of up to several GB.
               --ghidra-workers <n>       Parallel decompilers for libil2cpp (default: half
                                          the cores, at most 4). Fewer uses less memory.
               --ghidra-heap <size>       Heap for headless Ghidra, e.g. 4G (default: 8G).

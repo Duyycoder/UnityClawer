@@ -92,6 +92,12 @@ public sealed partial class GhidraBackend : IAnalysisBackend
             string projectName = $"UnityClawer-{Hashing.ShortStableId(binary.Id)}";
             bool reusable = CanReuseProject(context, projectDirectory, projectName, outputDirectory);
             List<string> arguments = [projectDirectory, projectName];
+            if (context.Options.GhidraMaxCpu is int maxCpu)
+            {
+                // Auto-analysis runs one decompiler process per core, each up to several GB on
+                // libil2cpp; capping the cores is what keeps the analysis inside the machine.
+                arguments.AddRange(["-max-cpu", maxCpu.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+            }
 
             if (reusable)
             {
