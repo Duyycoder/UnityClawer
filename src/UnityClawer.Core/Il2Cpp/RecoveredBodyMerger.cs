@@ -346,8 +346,11 @@ public sealed partial class RecoveredBodyMerger
             .Where(line => line.Length > 0 && line != "{" && line != "}")
             .ToArray();
 
+        // Cpp2IL builds that emit no method bodies leave "throw null;" in every one. That is a
+        // stub, not a recovered statement, so it counts as nothing recovered.
         bool anyMeaning = statements.Any(statement =>
             !statement.StartsWith("//", StringComparison.Ordinal)
+            && statement != "throw null;"
             && !PlaceholderAssignment().IsMatch(statement));
 
         if (statements.Length == 0)

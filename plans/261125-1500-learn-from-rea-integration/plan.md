@@ -12,6 +12,13 @@ re-implement bằng C# theo style hiện tại. Nếu port gần nguyên văn lo
 
 Reference clone (tạm, scratchpad): `rea-src/` — các file tham chiếu ghi trong từng phase.
 
+## Mục tiêu (user, 2026-11-25)
+
+Lấy được **logic gốc của game** (`project/game/`), không phải decompile sạch thư viện/SDK.
+Metric chính = method của game có body đúng logic so với source gốc (`C:\Users\Hello\Coding\solitaire-sort-stack`).
+Hệ quả: 02, 08 phục vụ trực tiếp; 04, 05, 06 là phụ (Java/SDK, metadata) — không đầu tư thêm.
+Overload matcher trên riêng assembly game: 1,478/1,564 đúng, 0 sai.
+
 ## Nguyên tắc đo
 
 Mỗi phase có metric before/after trên cùng sample APK (`solitaire-sort-stack` IL2CPP, có ground truth).

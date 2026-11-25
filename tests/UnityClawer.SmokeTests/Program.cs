@@ -533,12 +533,39 @@ internal static class Program
             "A method that really is empty must be left empty.");
 
         TestPartialBodyIsAnnotatedNotReplaced(root, translator);
+        TestStubBodyIsReplaced(root, translator);
     }
 
     /// <summary>
     /// A body that recovered something keeps it, because which account is closer to the
     /// source varies by method and the compiler's inlining is what makes it vary.
     /// </summary>
+    /// <summary>
+    /// A Cpp2IL build that emits no bodies writes "throw null;" everywhere; the machine-code
+    /// body must replace that stub rather than be filed beside it.
+    /// </summary>
+    private static void TestStubBodyIsReplaced(string root, GhidraBodyTranslator translator)
+    {
+        string decompiled = Path.Combine(root, "stub-decompiled");
+        string mapped = Path.Combine(root, "stub-mapped");
+        string merged = Path.Combine(root, "stub-merged");
+        Directory.CreateDirectory(decompiled);
+        Directory.CreateDirectory(mapped);
+        File.WriteAllText(Path.Combine(decompiled, "colour.c"),
+            "/* Function: _BaseCode.SaveCardData$$GetColorId @ 05 */\n\n"
+            + "int32_t _BaseCode_SaveCardData__GetColorId(_BaseCode_SaveCardData_o *__this,int32_t tier,MethodInfo *method)\n\n"
+            + "{\n  iVar7 = tier + -1;\n  iVar2 = iVar7 / iVar1;\n  return iVar7 - iVar2 * iVar1;\n}\n");
+        File.WriteAllText(Path.Combine(mapped, "SaveCardData.cs"),
+            "namespace _BaseCode\n{\n\tpublic class SaveCardData\n\t{\n\t\tpublic int GetColorId(int tier)\n\t\t{\n\t\t\tthrow null;\n\t\t}\n\t}\n}\n");
+
+        BodyMergeStatistics statistics = new RecoveredBodyMerger(GhidraBodyIndex.Build(decompiled, translator, CancellationToken.None))
+            .MergeDirectory(mapped, merged, CancellationToken.None);
+        string csharp = File.ReadAllText(Path.Combine(merged, "SaveCardData.cs"));
+        Assert(statistics.MethodsReplaced == 1, $"A throw-null stub should be replaced; replaced {statistics.MethodsReplaced}.");
+        Assert(!csharp.Contains("throw null", StringComparison.Ordinal), "The stub should be gone from the C#.");
+        Assert(csharp.Contains("tier + -1", StringComparison.Ordinal), "The decompiled statements should be inline.");
+    }
+
     private static void TestPartialBodyIsAnnotatedNotReplaced(string root, GhidraBodyTranslator translator)
     {
         string decompiled = Path.Combine(root, "partial-decompiled");
