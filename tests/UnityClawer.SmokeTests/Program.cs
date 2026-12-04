@@ -363,8 +363,28 @@ internal static class Program
         Assert(!guarded.Body.Contains("undefined8 uVar1;", StringComparison.Ordinal),
             "An invented local declaration is noise.");
 
+        // "return bVar1;" has the shape of a declaration, and "iVar2 = 5;" that of a register move.
+        TranslatedBody? returning = translator.Translate(
+            "/* Function: _BaseCode.CardMover$$Count @ 05 */\n\n"
+            + "int32_t _BaseCode_CardMover__Count(_BaseCode_CardMover_o *__this,int32_t max,MethodInfo *method)\n\n"
+            + "{\n  int32_t iVar2;\n  int32_t iVar3;\n  iVar3 = 9;\n  iVar2 = max;\n  if (5 < max) {\n    iVar2 = 5;\n  }\n  return iVar2;\n}\n");
+        Assert(returning!.Body.Contains("return iVar2;", StringComparison.Ordinal)
+            && returning.Body.Contains("iVar2 = 5;", StringComparison.Ordinal),
+            $"A value the method returns must survive, got: {returning.Body}");
+        Assert(!returning.Body.Contains("iVar3", StringComparison.Ordinal), "A local nothing reads is noise.");
+
+        // Only the first field's address is passed, but the callee reads the second one too.
+        TranslatedBody? onStack = translator.Translate(
+            "/* Function: _BaseCode.CardMover$$Show @ 06 */\n\n"
+            + "void _BaseCode_CardMover__Show(_BaseCode_CardMover_o *__this,void *popup,void *data,MethodInfo *method)\n\n"
+            + "{\n  p_Stack_58 = popup;\n  pIStack_50 = data;\n  Push(&p_Stack_58);\n}\n");
+        Assert(onStack!.Body.Contains("pIStack_50 = data;", StringComparison.Ordinal),
+            $"A struct field written on the stack must survive, got: {onStack.Body}");
+
         TestImageBaseMeasurement(directory);
         TestBodyMerge(directory, translator);
+        TestGeneratedMembersAreMerged(directory, translator);
+        TestBoilerplateIsRemoved();
 
         // The same shape without the assignment says nothing, so it stays.
         TranslatedBody? unexplained = translator.Translate(
@@ -564,6 +584,131 @@ internal static class Program
         Assert(statistics.MethodsReplaced == 1, $"A throw-null stub should be replaced; replaced {statistics.MethodsReplaced}.");
         Assert(!csharp.Contains("throw null", StringComparison.Ordinal), "The stub should be gone from the C#.");
         Assert(csharp.Contains("tier + -1", StringComparison.Ordinal), "The decompiled statements should be inline.");
+    }
+
+    /// <summary>Runtime helpers have no names, so they are recognised by how the export uses them.</summary>
+    private static void TestBoilerplateIsRemoved()
+    {
+        const string Body =
+            "{\n"
+            + "  puVar1 = PTR_DAT_0a;\n"
+            + "  if (*(int *)(*(long *)puVar1 + 0xe4) == 0) {\n    thunk_FUN_01(*(long *)puVar1);\n  }\n"
+            + "  pVar2 = (Deck_o *)thunk_FUN_02(*(undefined8 *)puVar1);\n"
+            + "  Deck___ctor(pVar2,7,(MethodInfo *)0x0);\n"
+            + "  pVar3 = (Action_o *)thunk_FUN_02(*(undefined8 *)PTR_DAT_0b);\n"
+            + "  uVar4 = *(undefined8 *)PTR_DAT_0c;\n"
+            + "  Action___ctor();\n"
+            + "  while (true) {\n    puVar1 = PTR_DAT_0d;\n  }\n"
+            + "  Use(puVar1);\n"
+            + "                    /* WARNING: Subroutine does not return */\n"
+            + "  FUN_03();\n}\n";
+        string? DataAt(string slot) => slot switch
+        {
+            "PTR_DAT_0a" => "TypeInfo(Deck)",
+            "PTR_DAT_0b" => "TypeInfo(System.Action)",
+            "PTR_DAT_0c" => "MethodInfo(Deck.OnDeal())",
+            _ => null,
+        };
+
+        string result = Il2CppBoilerplate.Learn(Enumerable.Repeat(Body, 20)).Strip(Body, DataAt);
+        Assert(result.Contains("pVar2 = new Deck(7);", StringComparison.Ordinal), $"An allocation and its constructor are one expression, got: {result}");
+        Assert(result.Contains("pVar3 = Deck.OnDeal;", StringComparison.Ordinal), $"A delegate is written as its method, got: {result}");
+        Assert(result.Contains("throw new NullReferenceException();", StringComparison.Ordinal), $"The null check should be readable, got: {result}");
+        Assert(!result.Contains("FUN_", StringComparison.Ordinal), $"No runtime helper should remain, got: {result}");
+        Assert(result.Contains("Use(puVar1);", StringComparison.Ordinal), $"After a loop that sets it again the value is not certain, got: {result}");
+
+        // A slot held in a stack local must not stop the merge when a loop follows.
+        Il2CppBoilerplate.Learn([]).Strip("{\n  puStack_1a8 = PTR_DAT_0a;\n  do {\n  } while (true);\n}\n", DataAt);
+
+        Assert(Il2CppBoilerplate.Learn([Body]).Strip(Body, DataAt).Contains("FUN_03();", StringComparison.Ordinal),
+            "One use is not enough evidence to name a helper.");
+    }
+
+    /// <summary>
+    /// Constructors, accessors, closures and explicit interface methods are named differently in
+    /// C#, the metadata and Ghidra's export; the address is what ties the three together.
+    /// </summary>
+    private static void TestGeneratedMembersAreMerged(string root, GhidraBodyTranslator translator)
+    {
+        string decompiled = Path.Combine(root, "generated-decompiled");
+        string mapped = Path.Combine(root, "generated-mapped");
+        string merged = Path.Combine(root, "generated-merged");
+        Directory.CreateDirectory(decompiled);
+        Directory.CreateDirectory(mapped);
+
+        (string Metadata, string Exported)[] methods =
+        [
+            ("Game.Deck<object>$$.ctor", "Game.Deck_object_$$.ctor"),
+            ("Game.Deck<object>$$get_Size", "Game.Deck_object_$$get_Size"),
+            ("Game.Deck<object>$$System.IDisposable.Dispose", "Game.Deck_object_$$System.IDisposable.Dispose"),
+            ("Game.Deck<object>.<>c__DisplayClass1_0$$<Deal>g__Next|0", "Game.Deck_object_.__c__DisplayClass1_0$$_Deal_g__Next_0"),
+        ];
+        Dictionary<ulong, string> entries = [];
+        for (int index = 0; index < methods.Length; index++)
+        {
+            ulong address = (ulong)(index + 1) * 16;
+            entries[address] = methods[index].Metadata;
+            File.WriteAllText(Path.Combine(decompiled, $"{index}.c"),
+                $"/* Function: {methods[index].Exported} @ {address + 0x1000:x} */\n\nvoid f(void *__this,MethodInfo *method)\n\n"
+                + $"{{\n  (__this->fields).mark = {index + 100};\n}}\n");
+        }
+
+        string scriptPath = Path.Combine(root, "generated-script.json");
+        File.WriteAllText(scriptPath, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            ScriptMethod = entries.Select(entry => new { Address = entry.Key, Name = entry.Value, Signature = "void f (void* __this, const MethodInfo* method);" }),
+        }));
+        File.WriteAllText(Path.Combine(mapped, "Deck.cs"),
+            """
+            namespace Game
+            {
+            	public class Deck<T> : IDisposable
+            	{
+            		private sealed class <>c__DisplayClass1_0
+            		{
+            			internal void <Deal>g__Next|0()
+            			{
+            				throw null;
+            			}
+            		}
+
+            		public int Size
+            		{
+            			get
+            			{
+            				throw null;
+            			}
+            		}
+
+            		public Deck()
+            		{
+            			throw null;
+            		}
+
+            		void IDisposable.Dispose()
+            		{
+            			throw null;
+            		}
+            	}
+            }
+            """);
+
+        GhidraBodyIndex bodies = GhidraBodyIndex.Build(
+            decompiled, translator, CancellationToken.None, OverloadSource.From(Il2CppScriptIndex.Load(scriptPath), 0x1000));
+        Assert(bodies.Find("Game.Deck<T>", ".ctor", "") is not null, "The only constructor should be found.");
+        Assert(bodies.Find("Game.Deck<T>", ".ctor", "int size") is null, "A different parameter count is a different overload.");
+        Assert(bodies.Find("Game.Deck<T, U>", ".ctor", "") is null, "A different number of type arguments is a different type.");
+        new RecoveredBodyMerger(bodies).MergeDirectory(mapped, merged, CancellationToken.None);
+        string csharp = File.ReadAllText(Path.Combine(merged, "Deck.cs"));
+        (string Declaration, int Mark)[] expected =
+            [("g__Next|0()", 103), ("get\n", 101), ("public Deck()", 100), ("IDisposable.Dispose()", 102)];
+        foreach ((string declaration, int mark) in expected)
+        {
+            int start = csharp.IndexOf(declaration, StringComparison.Ordinal);
+            int found = start < 0 ? -1 : csharp.IndexOf("mark = ", start, StringComparison.Ordinal);
+            Assert(found > 0 && csharp[found..].StartsWith($"mark = {mark};", StringComparison.Ordinal),
+                $"{declaration.Trim()} should hold its own body ({mark}), got: {csharp}");
+        }
     }
 
     private static void TestPartialBodyIsAnnotatedNotReplaced(string root, GhidraBodyTranslator translator)

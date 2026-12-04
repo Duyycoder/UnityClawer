@@ -47,11 +47,13 @@ public sealed partial class GhidraBodyIndex
             return index;
         }
 
-        foreach (string file in Directory.EnumerateFiles(ghidraOutputDirectory, "*.c", SearchOption.AllDirectories))
+        string[] files = Directory.GetFiles(ghidraOutputDirectory, "*.c", SearchOption.AllDirectories);
+        Il2CppBoilerplate boilerplate = Il2CppBoilerplate.Learn(files.Select(File.ReadAllText));
+        foreach (string file in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
             string text = File.ReadAllText(file);
-            TranslatedBody? translated = translator.Translate(text);
+            TranslatedBody? translated = translator.Translate(text, boilerplate);
             if (translated is null)
             {
                 continue;
@@ -82,31 +84,87 @@ public sealed partial class GhidraBodyIndex
     /// name does not identify one method.
     /// </summary>
     /// <remarks>
-    /// When the metadata lists several compiled methods under the name, the C# parameter list
-    /// picks one by its C signature and the body is taken from that method's address; this
+    /// The body is taken from the address the metadata gives the method, because Ghidra cannot
+    /// hold names such as <c>&lt;&gt;c__DisplayClass0_0</c> and rewrites them. When several
+    /// compiled methods share the name, the C# parameter list picks one by its C signature; this
     /// also stops one overload's body being given to a sibling Ghidra did not export.
     /// </remarks>
     public TranslatedBody? Find(string declaringType, string methodName, string? parameters = null)
     {
         string key = Key(declaringType, methodName);
-        if (parameters is not null && overloads is not null
-            && overloads.Candidates.TryGetValue(key, out List<(ulong Address, string Signature)>? candidates)
-            && candidates.Count > 1)
+        if (overloads is not null
+            && overloads.Candidates.TryGetValue(key, out List<(ulong Address, string Signature)>? candidates))
         {
-            ulong? rva = SignatureParameterMatcher.Match(parameters, candidates);
+            ulong? rva = candidates.Count == 1
+                ? parameters is null || SignatureParameterMatcher.SameCount(parameters, candidates[0].Signature)
+                    ? candidates[0].Address
+                    : null
+                : parameters is null ? null
+                : SignatureParameterMatcher.Match(parameters, candidates);
             if (rva is null || !byAddress.TryGetValue(overloads.ImageBase + rva.Value, out TranslatedBody? body))
             {
                 return null;
             }
 
-            OverloadsResolved++;
+            if (candidates.Count > 1)
+            {
+                OverloadsResolved++;
+            }
+
             return body;
         }
 
         return bodies.GetValueOrDefault(key);
     }
 
-    private static string Key(string declaringType, string methodName) => $"{declaringType}$${methodName}";
+    /// <summary>
+    /// The spelling C# and the metadata share: type arguments reduced to their number, and an
+    /// explicitly implemented interface without its namespace.
+    /// </summary>
+    internal static string Key(string declaringType, string methodName)
+    {
+        IEnumerable<string> type = SplitName(declaringType).Select(MarkGeneric);
+        IEnumerable<string> method = SplitName(methodName).TakeLast(2).Select(MarkGeneric);
+        return $"{string.Join('.', type)}$${string.Join('.', method)}";
+    }
+
+    /// <summary>Type arguments at the end of a name, as opposed to the brackets of <c>&lt;Run&gt;d__5</c>.</summary>
+    [GeneratedRegex(@"^(?<name>.*?\w)<(?<arguments>.*)>$")]
+    private static partial Regex TypeArguments();
+
+    /// <summary>Writes <c>Pool&lt;A, B&gt;</c> as <c>Pool&lt;,&gt;</c>.</summary>
+    internal static string MarkGeneric(string name) => TypeArguments().Replace(name, match =>
+    {
+        int depth = 0;
+        int commas = 0;
+        foreach (char character in match.Groups["arguments"].Value)
+        {
+            depth += character switch { '<' => 1, '>' => -1, _ => 0 };
+            commas += character == ',' && depth == 0 ? 1 : 0;
+        }
+
+        return $"{match.Groups["name"].Value}<{new string(',', commas)}>";
+    });
+
+    /// <summary>Splits on the dots that are not inside angle brackets.</summary>
+    private static List<string> SplitName(string name)
+    {
+        List<string> parts = [];
+        int depth = 0;
+        int start = 0;
+        for (int index = 0; index < name.Length; index++)
+        {
+            depth += name[index] switch { '<' => 1, '>' => -1, _ => 0 };
+            if (name[index] == '.' && depth == 0)
+            {
+                parts.Add(name[start..index]);
+                start = index + 1;
+            }
+        }
+
+        parts.Add(name[start..]);
+        return parts;
+    }
 }
 
 /// <summary>Every compiled method under each metadata name, and where Ghidra put the image.</summary>
@@ -117,11 +175,21 @@ public sealed record OverloadSource(Dictionary<string, List<(ulong Address, stri
         Dictionary<string, List<(ulong Address, string Signature)>> candidates = new(StringComparer.Ordinal);
         foreach ((ulong address, string signature) in script.MethodSignatures)
         {
-            if (!script.Methods.TryGetValue(address, out string? name))
+            // A fully shared body handles every type argument at run time through sizes and
+            // copies; the instantiation compiled beside it is the readable one.
+            if (!script.Methods.TryGetValue(address, out string? name)
+                || name.Contains("__Il2CppFullyShared", StringComparison.Ordinal))
             {
                 continue;
             }
 
+            int separator = name.IndexOf("$$", StringComparison.Ordinal);
+            if (separator < 0)
+            {
+                continue;
+            }
+
+            name = GhidraBodyIndex.Key(name[..separator], name[(separator + 2)..]);
             if (!candidates.TryGetValue(name, out List<(ulong Address, string Signature)>? list))
             {
                 candidates[name] = list = [];

@@ -65,7 +65,7 @@ public sealed partial class RecoveredBodyMerger
     public RecoveredBodyMerger(GhidraBodyIndex bodies) => this.bodies = bodies;
 
     /// <summary>A namespace or type declaration, which together give the declaring type.</summary>
-    [GeneratedRegex(@"^\s*(?:namespace|(?:(?:public|private|protected|internal|static|sealed|abstract|partial|unsafe|readonly|ref)\s+)*(?:class|struct|interface|record))\s+(?<name>[\w<>,.]+)")]
+    [GeneratedRegex(@"^\s*(?:namespace|(?:(?:public|private|protected|internal|static|sealed|abstract|partial|unsafe|readonly|ref)\s+)*(?:class|struct|interface|record))\s+(?<name>[\w<>.|]+(?:, ?\w+>?)*)")]
     private static partial Regex ScopeDeclaration();
 
     [GeneratedRegex(@"^\s*namespace\s+(?<name>[\w.]+)")]
@@ -73,10 +73,17 @@ public sealed partial class RecoveredBodyMerger
 
     /// <summary>
     /// A method declaration: modifiers, a return type, a name, a parameter list, no
-    /// semicolon and no assignment.
+    /// semicolon and no assignment. Compiler-generated names such as <c>&lt;Run&gt;b__0</c> count.
     /// </summary>
-    [GeneratedRegex(@"^(?<indent>[ \t]*)(?:\[[^\]]*\]\s*)*(?<modifiers>(?:public|private|protected|internal|static|virtual|override|sealed|abstract|extern|unsafe|async|new|partial)\s+)+(?<rest>[^=;]*?)\b(?<name>[A-Za-z_]\w*)\s*(?<generics><[^(]*>)?\s*\((?<parameters>[^)]*)\)\s*$")]
+    [GeneratedRegex(@"^(?<indent>[ \t]*)(?:\[[^\]]*\]\s*)*(?<modifiers>(?:public|private|protected|internal|static|virtual|override|sealed|abstract|extern|unsafe|async|new|partial)\s+)+(?<rest>[^=;]*?)(?<=\s)(?<name>[A-Za-z_]\w*|<[^( ]*>\w[\w|]*)\s*(?<generics><[^(]*>)?\s*\((?<parameters>[^)]*)\)(?:\s+where\s.*)?\s*$")]
     private static partial Regex MethodDeclaration();
+
+    /// <summary>An explicitly implemented interface method, which has no modifiers.</summary>
+    [GeneratedRegex(@"^(?<indent>[ \t]*)[\w<>,.\[\]]+ (?<name>\w+(?:<[^(]*>)?\.\w+)\((?<parameters>[^)]*)\)\s*$")]
+    private static partial Regex ExplicitMethodDeclaration();
+
+    [GeneratedRegex(@"^(?<indent>[ \t]*)(?:(?:public|private|protected|internal)\s+)*(?<accessor>get|set|add|remove)\s*$")]
+    private static partial Regex AccessorDeclaration();
 
     public BodyMergeStatistics MergeDirectory(
         string sourceDirectory,
@@ -185,7 +192,7 @@ public sealed partial class RecoveredBodyMerger
                 Match scopeMatch = ScopeDeclaration().Match(line);
                 if (scopeMatch.Success)
                 {
-                    pendingScope = StripGenerics(scopeMatch.Groups["name"].Value);
+                    pendingScope = scopeMatch.Groups["name"].Value;
                 }
             }
 
@@ -227,8 +234,8 @@ public sealed partial class RecoveredBodyMerger
         string companionName,
         StringBuilder output)
     {
-        Match declaration = MethodDeclaration().Match(lines[index]);
-        if (!declaration.Success || index + 1 >= lines.Length || lines[index + 1].Trim() != "{")
+        if (index + 1 >= lines.Length || lines[index + 1].Trim() != "{"
+            || ReadDeclaration(lines, index, scope) is not { } declaration)
         {
             return false;
         }
@@ -248,8 +255,7 @@ public sealed partial class RecoveredBodyMerger
             declaringType = $"{namespaceName}.{declaringType}";
         }
 
-        TranslatedBody? translated = bodies.Find(
-            declaringType, declaration.Groups["name"].Value, declaration.Groups["parameters"].Value);
+        TranslatedBody? translated = bodies.Find(declaringType, declaration.Name, declaration.Parameters);
         BodyDisposition disposition = Classify(body, translated);
         if (disposition == BodyDisposition.Keep)
         {
@@ -273,7 +279,7 @@ public sealed partial class RecoveredBodyMerger
             return false;
         }
 
-        string indent = declaration.Groups["indent"].Value;
+        string indent = declaration.Indent;
         if (disposition == BodyDisposition.Replace)
         {
             output.Append(indent)
@@ -301,6 +307,66 @@ public sealed partial class RecoveredBodyMerger
         // as well would swallow the opening brace and leave the file unparseable.
         statistics.MethodsAnnotated++;
         return true;
+    }
+
+    /// <summary>
+    /// Reads the declaration on a line and names it as the metadata does: <c>.ctor</c> for a
+    /// constructor, <c>get_Save</c> for a getter. Accessors carry no parameter list.
+    /// </summary>
+    private static (string Indent, string Name, string? Parameters)? ReadDeclaration(
+        string[] lines, int index, List<string> scope)
+    {
+        Match accessor = AccessorDeclaration().Match(lines[index]);
+        if (accessor.Success)
+        {
+            string indent = accessor.Groups["indent"].Value;
+            string? member = FindEnclosingMember(lines, index, indent.Length);
+            if (member is null)
+            {
+                return null;
+            }
+
+            int nameStart = member.LastIndexOf('.') + 1;
+            return (indent, $"{member[..nameStart]}{accessor.Groups["accessor"].Value}_{member[nameStart..]}", null);
+        }
+
+        Match method = MethodDeclaration().Match(lines[index]);
+        if (!method.Success)
+        {
+            method = ExplicitMethodDeclaration().Match(lines[index]);
+            return method.Success
+                ? (method.Groups["indent"].Value, method.Groups["name"].Value, method.Groups["parameters"].Value)
+                : null;
+        }
+
+        string name = method.Groups["name"].Value;
+        if (scope.Count > 0 && method.Groups["rest"].Value.Trim().Length == 0
+            && GhidraBodyIndex.MarkGeneric(scope[^1]) is var type && (type == name || type.StartsWith(name + "<", StringComparison.Ordinal)))
+        {
+            name = method.Groups["modifiers"].Value.Trim() == "static" ? ".cctor" : ".ctor";
+        }
+        else if (method.Groups["generics"].Success)
+        {
+            name += method.Groups["generics"].Value;
+        }
+
+        return (method.Groups["indent"].Value, name, method.Groups["parameters"].Value);
+    }
+
+    /// <summary>The property or event an accessor belongs to: the nearest line indented less.</summary>
+    private static string? FindEnclosingMember(string[] lines, int index, int accessorIndent)
+    {
+        for (int line = index - 1; line >= 0; line--)
+        {
+            string trimmed = lines[line].Trim();
+            if (trimmed.Length > 0 && trimmed != "{"
+                && lines[line].Length - lines[line].TrimStart().Length < accessorIndent)
+            {
+                return trimmed[(trimmed.LastIndexOf(' ') + 1)..];
+            }
+        }
+
+        return null;
     }
 
     /// <summary>An unrecovered value, which Cpp2IL numbers rather than names.</summary>
@@ -408,11 +474,5 @@ public sealed partial class RecoveredBodyMerger
         }
 
         return result.ToString();
-    }
-
-    private static string StripGenerics(string name)
-    {
-        int generic = name.IndexOf('<', StringComparison.Ordinal);
-        return generic < 0 ? name : name[..generic];
     }
 }

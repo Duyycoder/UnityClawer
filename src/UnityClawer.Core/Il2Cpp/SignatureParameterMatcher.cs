@@ -83,6 +83,10 @@ public static class SignatureParameterMatcher
         return found;
     }
 
+    /// <summary>Whether a C# parameter list and a C prototype take the same number of arguments.</summary>
+    public static bool SameCount(string csharpParameters, string signature) =>
+        CParameterTypes(signature)?.Count == JoinDecimalCommas(SplitTopLevel(csharpParameters)).Count;
+
     private static bool Contradicts(string csharp, string c, HashSet<string> classes)
     {
         string bare = c.Replace("const ", string.Empty, StringComparison.Ordinal).TrimEnd('*', ' ');
@@ -180,7 +184,7 @@ public static class SignatureParameterMatcher
             int nameStart = parameter.LastIndexOfAny([' ', '*']);
             string name = parameter[(nameStart + 1)..];
             string type = parameter[..(nameStart + 1)].Trim();
-            if (name == "__this" || (type == "const MethodInfo*" && name == "method"))
+            if (name == "__this" || (type.StartsWith("const MethodInfo", StringComparison.Ordinal) && name == "method"))
             {
                 continue;
             }

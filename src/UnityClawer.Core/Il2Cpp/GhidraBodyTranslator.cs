@@ -117,7 +117,7 @@ public sealed partial class GhidraBodyTranslator
     /// <c>MethodInfo</c> locals go too. They hold the runtime descriptor that IL2CPP threads
     /// through every call, which has no counterpart in the C# being reconstructed.
     /// </remarks>
-    [GeneratedRegex(@"^\s*(?<type>[\w]+)\s*\*{0,3}\s*(?<name>\w+)\s*(?:\[\s*\d*\s*\])?\s*;\s*$")]
+    [GeneratedRegex(@"^\s*(?<type>(?!return\b|goto\b)\w+)(?:\s+\*{0,3}|\*{1,3})\s*(?<name>\w+)\s*(?:\[\s*\d*\s*\])?\s*;\s*$")]
     private static partial Regex LocalDeclaration();
 
     [GeneratedRegex(@"^(?:[A-Za-z_]{0,4}Var\d+|(?:extraout|in|unaff)_\w*|[A-Za-z_]{0,5}Stack[A-Za-z]?_\w+|\w+_\d{2})$")]
@@ -155,10 +155,16 @@ public sealed partial class GhidraBodyTranslator
     /// These come from register allocation, not from the source: <c>CONCAT44</c> and its
     /// siblings are Ghidra's notation for reading half a register, and an assignment between
     /// two invented names carries nothing across. Both are dropped only when the destination
-    /// is itself invented, so an assignment reaching a real variable always survives.
+    /// is itself invented and nothing reads it, so a value the method goes on to use survives.
     /// </remarks>
-    [GeneratedRegex(@"^\s*(?<destination>\w+)\s*=\s*(?<source>(?:CONCAT|SUB|ZEXT|SEXT|CARRY|SBORROW)\d*\(.*\)|\w+|\(\w+\)\s*\w+|.*->klass->vtable\)\.[\w.]+)\s*;\s*$")]
+    [GeneratedRegex(@"^\s*(?<destination>\w+)\s*=\s*(?<source>(?:CONCAT|SUB|ZEXT|SEXT|CARRY|SBORROW)\d*\(.*\)|\w+|\*\(undefined8 \*\)PTR_DAT_\w+|\(\w+\)\s*\w+|.*->klass->vtable\)\.[\w.]+)\s*;\s*$")]
     private static partial Regex RegisterShuffle();
+
+    [GeneratedRegex(@"\b[A-Za-z_]\w*")]
+    private static partial Regex Identifier();
+
+    [GeneratedRegex(@"&\w*Stack\w*")]
+    private static partial Regex StackAddress();
 
     /// <summary>
     /// A run-once guard on an untyped global: the block tests a flag and sets that same flag.
@@ -169,21 +175,22 @@ public sealed partial class GhidraBodyTranslator
     /// game. It is removed on the strength of its structure, not on a guess about which
     /// runtime field is involved: the block assigns the very flag its condition tests, so it
     /// provably runs at most once, and something that runs at most once per process is
-    /// initialisation. <c>bRam</c> is Ghidra's spelling for a byte of memory belonging to no
+    /// initialisation. <c>bRam</c> and <c>DAT_</c> are Ghidra's spellings for memory belonging to no
     /// declared variable, which a field of the game's own would not be.
     ///
     /// Guards whose flag is not assigned inside the block are left alone — the shape alone
     /// would not establish anything, and deleting a block one cannot account for is
     /// indistinguishable from inventing the code that remains.
     /// </remarks>
-    [GeneratedRegex(@"(?m)^(?<indent>[ \t]*)if \(\((?<flag>bRam[0-9a-fA-F]+) & 1\) == 0\) \{\r?\n(?<body>(?:.*\r?\n)*?)\k<indent>\}\r?\n")]
+    [GeneratedRegex(@"(?m)^(?<indent>[ \t]*)if \((?:\((?<flag>(?:bRam|DAT_)[0-9a-fA-F]+) & 1\) == 0|(?<flag>(?:bRam|DAT_)[0-9a-fA-F]+) == '\\0')\) \{\r?\n(?<body>(?:.*\r?\n)*?)\k<indent>\}\r?\n")]
     private static partial Regex RunOnceGuard();
 
     /// <summary>
     /// Translates one exported function. Returns <see langword="null"/> when the text is not
     /// a managed method, so runtime helpers are skipped rather than half-translated.
     /// </summary>
-    public TranslatedBody? Translate(string decompiledC)
+    /// <param name="boilerplate">The runtime helpers of this build, when there was enough code to learn them from.</param>
+    public TranslatedBody? Translate(string decompiledC, Il2CppBoilerplate? boilerplate = null)
     {
         string[] lines = decompiledC.Replace("\r\n", "\n").Split('\n');
         string? managedName = null;
@@ -231,7 +238,7 @@ public sealed partial class GhidraBodyTranslator
         return new TranslatedBody(
             managedName,
             TranslateSignature(signature, managedName),
-            TranslateBody(body.ToString()));
+            TranslateBody(body.ToString(), boilerplate));
     }
 
     /// <summary>
@@ -276,9 +283,10 @@ public sealed partial class GhidraBodyTranslator
         return $"{returnType} {method}({string.Join(", ", parameters)})";
     }
 
-    private string TranslateBody(string body)
+    private string TranslateBody(string body, Il2CppBoilerplate? boilerplate)
     {
-        string result = StripRunOnceGuards(body);
+        string result = StripRunOnceGuards(body.Replace("\r\n", "\n", StringComparison.Ordinal));
+        result = boilerplate?.Strip(result, DataAt) ?? result;
         result = StripGhidraTemporaries(result);
 
         // Virtual calls go before the direct ones: the slot expression contains an arrow hop
@@ -332,14 +340,18 @@ public sealed partial class GhidraBodyTranslator
         return result.TrimEnd();
     }
 
+    private string? DataAt(string slot) =>
+        symbols?.ResolveData(Convert.ToUInt64(slot[(slot.LastIndexOf('_') + 1)..], 16));
+
     /// <summary>
     /// Removes run-once initialisation guards, keeping any whose flag it cannot account for.
     /// </summary>
     private static string StripRunOnceGuards(string body) => RunOnceGuard().Replace(body, match =>
     {
         string flag = match.Groups["flag"].Value;
-        bool setsItsOwnFlag = match.Groups["body"].Value
-            .Contains($"{flag} = 1", StringComparison.Ordinal);
+        string guarded = match.Groups["body"].Value;
+        bool setsItsOwnFlag = guarded.Contains($"{flag} = 1", StringComparison.Ordinal)
+            || guarded.Contains($"{flag} = '\\x01'", StringComparison.Ordinal);
         return setsItsOwnFlag ? string.Empty : match.Value;
     });
 
@@ -356,14 +368,29 @@ public sealed partial class GhidraBodyTranslator
                 continue;
             }
 
-            Match shuffle = RegisterShuffle().Match(line);
-            if (shuffle.Success && InventedLocalName().IsMatch(shuffle.Groups["destination"].Value))
-            {
-                continue;
-            }
-
             kept.Add(line);
         }
+
+        // A name is read when it appears anywhere but as the target of a plain assignment.
+        HashSet<string> read = new(StringComparer.Ordinal);
+        foreach (string line in kept)
+        {
+            Match shuffle = RegisterShuffle().Match(line);
+            read.UnionWith(Identifier().Matches(shuffle.Success ? shuffle.Groups["source"].Value : line)
+                .Select(match => match.Value));
+        }
+
+        // Where Ghidra lost a delegate constructor's arguments, an unread slot names its method.
+        bool argumentsLost = body.Contains("_ctor();", StringComparison.Ordinal);
+
+        // Ghidra splits a struct on the stack into neighbouring locals and passes the address of
+        // the first, so the others are read without being named.
+        bool stackPassedByAddress = StackAddress().IsMatch(body);
+        kept.RemoveAll(line => RegisterShuffle().Match(line) is { Success: true } shuffle
+            && !(stackPassedByAddress && shuffle.Groups["destination"].Value.Contains("Stack", StringComparison.Ordinal))
+            && !(argumentsLost && shuffle.Groups["source"].Value.StartsWith("*(", StringComparison.Ordinal))
+            && InventedLocalName().IsMatch(shuffle.Groups["destination"].Value)
+            && !read.Contains(shuffle.Groups["destination"].Value));
 
         // Two blank lines where a declaration block used to be reads as a gap, not as tidy.
         return CollapseBlankRuns(string.Join('\n', kept));
