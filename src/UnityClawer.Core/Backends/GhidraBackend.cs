@@ -309,6 +309,12 @@ public sealed partial class GhidraBackend : IAnalysisBackend
                         continue;
                     }
 
+                    // SDKs shipped as source are compiled into the game's own assembly.
+                    if (CodeOwnership.ClassifyNamespace(namespaceName) != CodeOwner.Game)
+                    {
+                        continue;
+                    }
+
                     Match typeMatch = TypeDeclaration().Match(line);
                     if (typeMatch.Success)
                     {

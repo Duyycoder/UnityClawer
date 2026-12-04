@@ -21,24 +21,28 @@ import ghidra.program.model.symbol.SourceType;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class ApplyIl2CppMetadata extends GhidraScript {
     /**
-     * Analyzers that cost hours on libil2cpp and cannot tell us anything the metadata has not
-     * already stated exactly.
+     * The only analyzers libil2cpp needs; every other one is switched off.
      *
-     * The GCC exception handler pass walks unwind tables that a Unity build strips, and on a
-     * hundred-megabyte library it logs a disassembly failure per address until the log is
-     * larger than the binary. Discovered non-returning functions is a documented cause of
-     * headless runs that never terminate. The aggressive instruction finder guesses where
-     * code starts, which is redundant when every method entry point arrives in script.json.
+     * The rest exist to discover functions, names and types in an unknown binary, all of which
+     * script.json states exactly, and several start a decompiler process per core to do it.
+     * These few supply what the metadata does not: which jumps are really tail calls, where
+     * the import thunks lead, and which globals the code refers to.
      */
-    private static final String[] WASTEFUL_ANALYZERS = {
-        "GCC Exception Handlers",
-        "Non-Returning Functions - Discovered",
-        "Aggressive Instruction Finder",
-    };
+    private static final Set<String> NEEDED_ANALYZERS = Set.of(
+        "AARCH64 ELF PLT Thunks",
+        "ARM Constant Reference Analyzer",
+        "Basic Constant Reference Analyzer",
+        "Non-Returning Functions - Known",
+        "Shared Return Calls",
+        "Subroutine References");
 
     /**
      * How often to report progress. The method pass runs into the hundreds of thousands and
@@ -47,6 +51,13 @@ public class ApplyIl2CppMetadata extends GhidraScript {
      */
     private static final int PROGRESS_INTERVAL = 25_000;
 
+    /**
+     * How many methods must end in a call to a function before it is taken not to return. The
+     * runtime's throw helpers end tens of thousands each; a wrong guess would cut live code off.
+     */
+    private static final int NON_RETURNING_THRESHOLD = 5;
+
+    private final List<Function> nonReturning = new ArrayList<>();
     private long namedMethods;
     private long seededFunctions;
     private long signaturesApplied;
@@ -69,11 +80,13 @@ public class ApplyIl2CppMetadata extends GhidraScript {
         }
 
         startedAt = System.currentTimeMillis();
-        disableWastefulAnalyzers();
+        disableUnneededAnalyzers();
 
         // Types first: a signature naming a struct Ghidra has never heard of cannot parse,
         // so the header is what decides whether field accesses come out named or as offsets.
         boolean typesAvailable = args.length == 2 && parseTypeHeader(new File(args[1]));
+
+        markNonReturningFunctions(metadata);
 
         try (JsonReader reader = new JsonReader(new BufferedReader(new FileReader(metadata), 1024 * 1024))) {
             reader.beginObject();
@@ -91,6 +104,11 @@ public class ApplyIl2CppMetadata extends GhidraScript {
             reader.endObject();
         }
 
+        // Some throw helpers are managed methods, whose signature may have replaced the flag.
+        for (Function function : nonReturning) {
+            function.setNoReturn(true);
+        }
+
         println("IL2CPP metadata applied: " + namedMethods + " named methods, "
             + seededFunctions + " functions seeded, "
             + signaturesApplied + " signatures applied, "
@@ -101,18 +119,69 @@ public class ApplyIl2CppMetadata extends GhidraScript {
         }
     }
 
-    private void disableWastefulAnalyzers() {
-        Map<String, String> options = getCurrentAnalysisOptionsAndValues(currentProgram);
-        for (String analyzer : WASTEFUL_ANALYZERS) {
-            if (options.containsKey(analyzer)) {
-                setAnalysisOption(currentProgram, analyzer, "false");
-                println("Disabled analyzer: " + analyzer);
-            } else {
-                // Ghidra renamed or dropped it. Say so rather than leaving the caller to
-                // wonder why the run is still slow.
-                println("Analyzer not present, nothing disabled: " + analyzer);
+    /**
+     * Finds the runtime's throw helpers, so that code stops at a call to one.
+     *
+     * Every null check ends in such a call, and it is the last instruction of its method. Unless
+     * Ghidra knows the call never returns it reads on into whichever method comes next, and the
+     * decompiled body is the method followed by its neighbours. A function that methods end by
+     * calling cannot return, because there would be nothing to return to.
+     */
+    private void markNonReturningFunctions(File metadata) throws Exception {
+        if (!"AARCH64".equals(currentProgram.getLanguage().getProcessor().toString())) {
+            println("Throw helpers are only recognised on arm64; methods may run into their neighbours.");
+            return;
+        }
+
+        Map<Address, Integer> finalCalls = new HashMap<>();
+        try (JsonReader reader = new JsonReader(new BufferedReader(new FileReader(metadata), 1024 * 1024))) {
+            reader.beginObject();
+            while (reader.hasNext()) {
+                if (!"Addresses".equals(reader.nextName())) {
+                    reader.skipValue();
+                    continue;
+                }
+                reader.beginArray();
+                while (reader.hasNext()) {
+                    monitor.checkCancelled();
+                    Address call = currentProgram.getImageBase().add(reader.nextLong()).subtract(4);
+                    if (!currentProgram.getMemory().contains(call)) {
+                        continue;
+                    }
+                    int instruction = currentProgram.getMemory().getInt(call);
+                    if (instruction >>> 26 == 0x25) {
+                        // BL: a signed 26-bit word offset from the instruction itself.
+                        finalCalls.merge(call.add((long) (instruction << 6 >> 6) * 4), 1, Integer::sum);
+                    }
+                }
+                reader.endArray();
+            }
+            reader.endObject();
+        }
+
+        for (Map.Entry<Address, Integer> entry : finalCalls.entrySet()) {
+            if (entry.getValue() >= NON_RETURNING_THRESHOLD) {
+                seedFunction(entry.getKey());
+                Function function = getFunctionAt(entry.getKey());
+                if (function != null) {
+                    function.setNoReturn(true);
+                    nonReturning.add(function);
+                }
             }
         }
+        println("Marked " + nonReturning.size() + " functions as never returning.");
+    }
+
+    private void disableUnneededAnalyzers() {
+        int disabled = 0;
+        for (String option : getCurrentAnalysisOptionsAndValues(currentProgram).keySet()) {
+            // A dotted name is a setting of an analyzer rather than its on/off switch.
+            if (!option.contains(".") && !NEEDED_ANALYZERS.contains(option)) {
+                setAnalysisOption(currentProgram, option, "false");
+                disabled++;
+            }
+        }
+        println("Disabled " + disabled + " analyzers the metadata makes redundant.");
     }
 
     /**
