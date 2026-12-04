@@ -6,6 +6,7 @@
     <Project Path="src/UnityClawer.Decompiler/UnityClawer.Decompiler.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/UnityClawer.RecoveryScore/UnityClawer.RecoveryScore.csproj" />
     <Project Path="tests/UnityClawer.SmokeTests/UnityClawer.SmokeTests.csproj" />
   </Folder>
 </Solution>
