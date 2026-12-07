@@ -11,8 +11,9 @@
 // sources than from a decompilation. Passing "managed-only" instead keeps every method the
 // metadata named, which is only worth doing on a small binary.
 //
-// "kuna:<executable>" decompiles everything a second time with kuna, a port of Ghidra's
-// decompiler that structures control flow better, into "<output-directory>-kuna".
+// "kuna:<executable>" decompiles a second time with kuna, a port of Ghidra's decompiler that
+// structures control flow better, into "<output-directory>-kuna": only the functions Ghidra
+// left with a goto or could not decompile, the only ones where kuna's body can be chosen.
 //
 // Output is grouped by declaring type so the result can be navigated rather than being one
 // directory of tens of thousands of files.
@@ -48,6 +49,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 
 public class ExportDecompiledFunctions extends GhidraScript {
     /**
@@ -107,8 +109,9 @@ public class ExportDecompiledFunctions extends GhidraScript {
             Object original = executable.get(null);
             executable.set(null, kuna);
             try {
-                println("Decompiling again with kuna.");
-                export(selected, new File(args[0] + "-kuna"), workers);
+                List<Function> jumping = needingKuna(selected, new File(args[0]));
+                println("Decompiling again with kuna the " + jumping.size() + " functions Ghidra left with goto or failed.");
+                export(jumping, new File(args[0] + "-kuna"), workers);
             } finally {
                 executable.set(null, original);
             }
@@ -188,6 +191,22 @@ public class ExportDecompiledFunctions extends GhidraScript {
                 }
             }
         }
+    }
+
+    /**
+     * kuna's body is only taken where it jumps less than Ghidra's, so a function Ghidra wrote
+     * without a goto gains nothing from a second decompilation.
+     */
+    private static List<Function> needingKuna(List<Function> functions, File ghidraDirectory) throws Exception {
+        Pattern jump = Pattern.compile("\\bgoto\\b");
+        List<Function> result = new ArrayList<>();
+        for (Function function : functions) {
+            File file = outputFile(ghidraDirectory, function);
+            if (!file.exists() || jump.matcher(Files.readString(file.toPath())).find()) {
+                result.add(function);
+            }
+        }
+        return result;
     }
 
     /**
