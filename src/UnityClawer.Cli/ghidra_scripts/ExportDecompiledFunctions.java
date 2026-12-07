@@ -11,24 +11,35 @@
 // sources than from a decompilation. Passing "managed-only" instead keeps every method the
 // metadata named, which is only worth doing on a small binary.
 //
+// "kuna:<executable>" decompiles everything a second time with kuna, a port of Ghidra's
+// decompiler that structures control flow better, into "<output-directory>-kuna".
+//
 // Output is grouped by declaring type so the result can be navigated rather than being one
 // directory of tens of thousands of files.
 //
 // @category UnityClawer
 
 import ghidra.app.decompiler.DecompInterface;
+import ghidra.app.decompiler.DecompileProcessFactory;
 import ghidra.app.decompiler.DecompileResults;
+import ghidra.app.plugin.core.analysis.AutoAnalysisManager;
 import ghidra.app.script.GhidraScript;
+import ghidra.program.model.address.Address;
+import ghidra.program.model.lang.Register;
+import ghidra.program.model.listing.FlowOverride;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.FunctionIterator;
+import ghidra.program.model.listing.Instruction;
 
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.PrintWriter;
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -49,9 +60,9 @@ public class ExportDecompiledFunctions extends GhidraScript {
     @Override
     protected void run() throws Exception {
         String[] args = getScriptArgs();
-        if (args.length < 1 || args.length > 3) {
+        if (args.length < 1 || args.length > 4) {
             throw new IllegalArgumentException(
-                "Expected: <output-directory> [managed-only | <owned-types-file>] [workers:N]");
+                "Expected: <output-directory> [managed-only | <owned-types-file>] [workers:N] [kuna:<executable>]");
         }
 
         boolean managedOnly = args.length >= 2 && "managed-only".equals(args[1]);
@@ -62,16 +73,11 @@ public class ExportDecompiledFunctions extends GhidraScript {
             println("Restricting export to " + ownedTypes.size() + " application-declared types.");
         }
 
-        File outputDirectory = new File(args[0]);
-        if (!outputDirectory.exists() && !outputDirectory.mkdirs()) {
-            throw new IllegalStateException("Could not create output directory: " + outputDirectory);
-        }
-
-        File indexFile = new File(outputDirectory, "functions.tsv");
         List<Function> selected = new ArrayList<>();
-        List<String> lines = Collections.synchronizedList(new ArrayList<>());
         long skipped = 0;
-        long reused = 0;
+        long tailCalls = 0;
+        // Marking a jump would otherwise queue the code around it for analysis before the save.
+        AutoAnalysisManager.getAnalysisManager(currentProgram).setIgnoreChanges(true);
         FunctionIterator functions = currentProgram.getFunctionManager().getFunctions(true);
         while (functions.hasNext()) {
             monitor.checkCancelled();
@@ -83,7 +89,42 @@ public class ExportDecompiledFunctions extends GhidraScript {
                 skipped++;
                 continue;
             }
+            selected.add(function);
+            tailCalls += markTailCalls(function);
+        }
+        println("Selected " + selected.size() + " functions, " + skipped + " outside the application; marked "
+            + tailCalls + " tail calls.");
 
+        int workers = workerCount(args);
+        export(selected, new File(args[0]), workers);
+
+        String kuna = option(args, "kuna:");
+        if (kuna != null) {
+            // Ghidra offers no setting for its decompiler; this field is where it keeps the path,
+            // and it is the one kuna's own extension sets.
+            Field executable = DecompileProcessFactory.class.getDeclaredField("exepath");
+            executable.setAccessible(true);
+            Object original = executable.get(null);
+            executable.set(null, kuna);
+            try {
+                println("Decompiling again with kuna.");
+                export(selected, new File(args[0] + "-kuna"), workers);
+            } finally {
+                executable.set(null, original);
+            }
+        }
+    }
+
+    private void export(List<Function> functions, File outputDirectory, int workers) throws Exception {
+        if (!outputDirectory.exists() && !outputDirectory.mkdirs()) {
+            throw new IllegalStateException("Could not create output directory: " + outputDirectory);
+        }
+
+        File indexFile = new File(outputDirectory, "functions.tsv");
+        List<Function> selected = new ArrayList<>();
+        List<String> lines = Collections.synchronizedList(new ArrayList<>());
+        long reused = 0;
+        for (Function function : functions) {
             // A file already written by an earlier, interrupted run is kept: decompiling the
             // game's methods takes hours, and a timeout should not cost the part that finished.
             File outputFile = outputFile(outputDirectory, function);
@@ -95,9 +136,8 @@ public class ExportDecompiledFunctions extends GhidraScript {
             selected.add(function);
         }
 
-        int workers = workerCount(args);
         println("Decompiling " + selected.size() + " functions on " + workers + " workers ("
-            + reused + " already exported, " + skipped + " outside the application).");
+            + reused + " already exported).");
 
         // One decompiler per worker, the same arrangement Ghidra's ParallelDecompiler uses; the
         // count is explicit because each decompiler process holds the whole type archive.
@@ -150,6 +190,49 @@ public class ExportDecompiledFunctions extends GhidraScript {
         }
     }
 
+    /**
+     * Marks the jumps that end a method by calling another one.
+     *
+     * Left as jumps, a direct one makes Ghidra write the other method's body here, and one
+     * through a virtual method table makes kuna spend seconds looking for a switch.
+     */
+    private int markTailCalls(Function function) {
+        int marked = 0;
+        for (Instruction jump : currentProgram.getListing().getInstructions(function.getBody(), true)) {
+            String mnemonic = jump.getMnemonicString();
+            if ("b".equals(mnemonic) && jumpsToAnotherFunction(function, jump)
+                || "br".equals(mnemonic) && jumpsToLoadedAddress(function, jump)) {
+                jump.setFlowOverride(FlowOverride.CALL_RETURN);
+                marked++;
+            }
+        }
+        return marked;
+    }
+
+    private boolean jumpsToAnotherFunction(Function function, Instruction jump) {
+        Address[] targets = jump.getFlows();
+        return targets.length == 1
+            && !targets[0].equals(function.getEntryPoint())
+            && currentProgram.getFunctionManager().getFunctionAt(targets[0]) != null;
+    }
+
+    /** A virtual call loads its target straight from a field; a switch computes it. */
+    private static boolean jumpsToLoadedAddress(Function function, Instruction jump) {
+        Register target = jump.getRegister(0);
+        Instruction previous = jump.getPrevious();
+        for (int i = 0; i < 24 && previous != null && target != null
+                && function.getBody().contains(previous.getAddress()); i++, previous = previous.getPrevious()) {
+            if (!Arrays.asList(previous.getResultObjects()).contains(target)) {
+                continue;
+            }
+            long registers = Arrays.stream(previous.getOpObjects(previous.getNumOperands() - 1))
+                .filter(operand -> operand instanceof Register).count();
+            String mnemonic = previous.getMnemonicString();
+            return registers == 1 && (mnemonic.equals("ldr") || mnemonic.equals("ldp"));
+        }
+        return false;
+    }
+
     /** Decompiles one function to its file, written whole or not at all. Never throws. */
     private String decompileOne(DecompInterface decompiler, Function function, File outputDirectory) {
         File outputFile = outputFile(outputDirectory, function);
@@ -185,10 +268,16 @@ public class ExportDecompiledFunctions extends GhidraScript {
         return function.getEntryPoint() + "\t" + tsv(function.getName()) + "\t" + status + "\t" + file;
     }
 
-    /** "workers:N" as the third argument; otherwise half the cores, at most four. */
+    private static String option(String[] args, String prefix) {
+        return Arrays.stream(args).skip(2).filter(arg -> arg.startsWith(prefix))
+            .map(arg -> arg.substring(prefix.length())).findFirst().orElse(null);
+    }
+
+    /** "workers:N"; otherwise half the cores, at most four. */
     private static int workerCount(String[] args) {
-        if (args.length == 3 && args[2].startsWith("workers:")) {
-            return Math.max(1, Integer.parseInt(args[2].substring("workers:".length())));
+        String workers = option(args, "workers:");
+        if (workers != null) {
+            return Math.max(1, Integer.parseInt(workers));
         }
         return Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
     }

@@ -138,6 +138,12 @@ public sealed partial class GhidraBackend : IAnalysisBackend
                 {
                     arguments.Add($"workers:{workers}");
                 }
+
+                // Optional: a second account of every method, for the merge to choose from.
+                if (context.Tools.Get("kuna").ResolvedPath is string kuna)
+                {
+                    arguments.Add($"kuna:{kuna}");
+                }
             }
             ProcessResult process = await BackendUtilities.RunToolAsync(
                 context,

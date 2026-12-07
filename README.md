@@ -49,7 +49,7 @@ The requirements are grouped in tiers, so a smaller install is possible:
 | Tier | Size | Contents |
 | --- | --- | --- |
 | `core` | ~300 MB | JDK 21, jadx, apktool, Cpp2IL, Il2CppDumper, ilspycmd — the default `rip` pipeline |
-| `fidelity` | ~550 MB | Ghidra headless |
+| `fidelity` | ~600 MB | Ghidra headless, and kuna as a second decompiler inside it |
 | `deep` | ~25 MB | dex2jar, Vineflower, CFR — only used by `--deep` |
 
 ```powershell
@@ -151,7 +151,7 @@ minimal hand-written form for pointing at tools you already have installed. Do n
 - `unity_il2cpp/`: Cpp2IL recovered DLL/C#, Il2CppDumper metadata/symbols, and
   `mapped_csharp/` — the recovered C# with addresses resolved. The unmapped
   `recovered_csharp/` is kept alongside it, so the join is never destructive.
-- `native/`: Ghidra pseudo-C.
+- `native/`: Ghidra pseudo-C, with kuna's beside it in folders ending in `-kuna`.
 - `raw/`: preserved container, split APKs, and module artifacts.
 - `logs/`: exact command, stdout, stderr, timeout, and exit code per backend.
 

@@ -25,6 +25,12 @@ public sealed partial class GhidraBodyIndex
     /// <summary>Overloads resolved by parameter types where the name alone was ambiguous.</summary>
     public int OverloadsResolved { get; private set; }
 
+    /// <summary>Bodies taken from kuna because they read better and say the same.</summary>
+    public int FromKuna { get; private set; }
+
+    /// <summary>What the export adds to Ghidra's output folder to name kuna's.</summary>
+    private const string KunaSuffix = "-kuna";
+
     public int Count => bodies.Values.Count(body => body is not null);
 
     public int AmbiguousCount => bodies.Values.Count(body => body is null);
@@ -47,18 +53,26 @@ public sealed partial class GhidraBodyIndex
             return index;
         }
 
-        string[] files = Directory.GetFiles(ghidraOutputDirectory, "*.c", SearchOption.AllDirectories);
-        Il2CppBoilerplate boilerplate = Il2CppBoilerplate.Learn(files.Select(File.ReadAllText));
+        // The export names both decompilers' files alike, so a method is one relative path.
+        string kunaDirectory = ghidraOutputDirectory + KunaSuffix;
+        string[] files = FindFunctions(ghidraOutputDirectory).Union(FindFunctions(kunaDirectory)).ToArray();
+        Il2CppBoilerplate boilerplate = Il2CppBoilerplate.Learn(files
+            .Select(file => Path.Combine(ghidraOutputDirectory, file)).Where(File.Exists).Select(File.ReadAllText));
         foreach (string file in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string text = File.ReadAllText(file);
-            TranslatedBody? translated = translator.Translate(text, boilerplate);
+            string? ghidra = ReadIfExists(Path.Combine(ghidraOutputDirectory, file));
+            string? kuna = ReadIfExists(Path.Combine(kunaDirectory, file));
+            string text = ghidra ?? kuna!;
+            TranslatedBody? translated = DecompilerChoice.Choose(
+                ghidra is null ? null : translator.Translate(ghidra, boilerplate),
+                kuna is null ? null : translator.Translate(KunaDialect.ToGhidra(kuna), boilerplate));
             if (translated is null)
             {
                 continue;
             }
 
+            index.FromKuna += translated.FromKuna ? 1 : 0;
             Match banner = ExportBanner().Match(text);
             if (banner.Success && ulong.TryParse(banner.Groups["address"].Value, System.Globalization.NumberStyles.HexNumber,
                     System.Globalization.CultureInfo.InvariantCulture, out ulong address))
@@ -78,6 +92,12 @@ public sealed partial class GhidraBodyIndex
 
         return index;
     }
+
+    private static IEnumerable<string> FindFunctions(string directory) => Directory.Exists(directory)
+        ? Directory.EnumerateFiles(directory, "*.c", SearchOption.AllDirectories).Select(file => Path.GetRelativePath(directory, file))
+        : [];
+
+    private static string? ReadIfExists(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
 
     /// <summary>
     /// Returns the body for a method, or <see langword="null"/> when there is none or the

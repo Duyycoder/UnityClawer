@@ -172,6 +172,27 @@
       "notes": "546 MB download, ~2.5 GB extracted. The redirected USERPROFILE/APPDATA keep Ghidra projects and settings inside tools/ghidra-state."
     },
     {
+      "id": "kuna",
+      "name": "kuna",
+      "version": "1.1014",
+      "tier": "fidelity",
+      "purpose": "Second decompiler for libil2cpp.so, run inside Ghidra. Its body is used where it has fewer gotos than Ghidra's and says the same.",
+      "homepage": "https://github.com/Noelo-Lab/kuna",
+      "kind": "zip",
+      "url": "https://github.com/Noelo-Lab/kuna/releases/download/v1.1014/kuna-v1.1014-KunaDecompiler-ghidra_12.1.2.zip",
+      "fileName": "kuna-v1.1014-KunaDecompiler-ghidra_12.1.2.zip",
+      "sha256": "fd6a7b2e0be65c3f0c5d6b0b28c296bb6be9caa6b6a8deb8f73cdc51de2beb37",
+      "extractTo": "kuna",
+      "path": "kuna/KunaDecompiler/os/win_x86_64/kuna_ghidra.exe",
+      "emit": {
+        "id": "kuna",
+        "command": "{tools}/kuna/KunaDecompiler/os/win_x86_64/kuna_ghidra.exe",
+        "sha256": "auto",
+        "probeArguments": ["--version"]
+      },
+      "notes": "Optional. Must match the Ghidra version in the file name."
+    },
+    {
       "id": "dex2jar",
       "name": "dex-tools",
       "version": "2.4",

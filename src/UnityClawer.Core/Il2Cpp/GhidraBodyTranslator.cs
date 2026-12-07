@@ -9,6 +9,9 @@ namespace UnityClawer.Core.Il2Cpp;
 public sealed record TranslatedBody(string ManagedName, string Signature, string Body)
 {
     public string Text => $"{Signature}\n{Body}";
+
+    /// <summary>Whether kuna decompiled it rather than Ghidra.</summary>
+    public bool FromKuna { get; init; }
 }
 
 /// <summary>
@@ -145,8 +148,12 @@ public sealed partial class GhidraBodyTranslator
     /// first argument, which is what an instance call compiles to; anything else is left as
     /// the indirect call it is, rather than assumed to be one.
     /// </remarks>
-    [GeneratedRegex(@"\(\*\((?<target>\w+)->klass->vtable\)\._\d+_(?<method>\w+)\.methodPtr\)\(\k<target>\s*(?<separator>[,)])\s*")]
+    [GeneratedRegex(@"\(\*\((?:\(\(\w+ \*\)(?<target>\w+)->klass\)|(?<target>\w+)->klass)->vtable\)\._\d+_(?<method>\w+)\.methodPtr\)\s*\(\k<target>\s*(?<separator>[,)])\s*")]
     private static partial Regex VirtualCall();
+
+    /// <summary>The <c>MethodInfo</c> a virtual call takes from its own slot.</summary>
+    [GeneratedRegex(@"(?:,\s*|(?<=\())\((?:\(\(\w+ \*\)\w+->klass\)|\w+->klass)->vtable\)\._\w+\.method\s*\)")]
+    private static partial Regex VirtualMethodInfoArgument();
 
     /// <summary>
     /// A statement that only moves a value between locals the decompiler invented.
@@ -294,6 +301,7 @@ public sealed partial class GhidraBodyTranslator
         result = VirtualCall().Replace(result, match => match.Groups["separator"].Value == ")"
             ? $"{match.Groups["target"].Value}.{match.Groups["method"].Value}()"
             : $"{match.Groups["target"].Value}.{match.Groups["method"].Value}(");
+        result = VirtualMethodInfoArgument().Replace(result, ")");
 
         // Naming the call sites means the field rewrites below do not have to reason about
         // identifiers that are about to change.

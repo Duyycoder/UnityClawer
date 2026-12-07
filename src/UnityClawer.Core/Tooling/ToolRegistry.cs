@@ -133,5 +133,6 @@ public sealed class ToolRegistry
         yield return new ToolDefinition { Id = "cpp2il", Command = "Cpp2IL", ProbeArguments = ["--help"] };
         yield return new ToolDefinition { Id = "il2cppdumper", Command = "Il2CppDumper", ProbeArguments = ["--help"] };
         yield return new ToolDefinition { Id = "ghidra", Command = "analyzeHeadless", ProbeArguments = [] };
+        yield return new ToolDefinition { Id = "kuna", Command = "kuna_ghidra", ProbeArguments = ["--version"] };
     }
 }

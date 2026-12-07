@@ -110,6 +110,7 @@ public sealed partial class GhidraMergeBackend : IAnalysisBackend
                 ["companionFiles"] = statistics.CompanionFilesWritten,
                 ["decompiledMethodsAvailable"] = index.Count,
                 ["overloadsResolvedBySignature"] = index.OverloadsResolved,
+                ["bodiesFromKuna"] = index.FromKuna,
             },
         });
     }

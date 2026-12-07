@@ -554,6 +554,7 @@ internal static class Program
 
         TestPartialBodyIsAnnotatedNotReplaced(root, translator);
         TestStubBodyIsReplaced(root, translator);
+        TestClearerDecompilerIsChosen(root, translator);
     }
 
     /// <summary>
@@ -584,6 +585,49 @@ internal static class Program
         Assert(statistics.MethodsReplaced == 1, $"A throw-null stub should be replaced; replaced {statistics.MethodsReplaced}.");
         Assert(!csharp.Contains("throw null", StringComparison.Ordinal), "The stub should be gone from the C#.");
         Assert(csharp.Contains("tier + -1", StringComparison.Ordinal), "The decompiled statements should be inline.");
+    }
+
+    /// <summary>kuna's body replaces Ghidra's only when it jumps less and leaves nothing out.</summary>
+    private static void TestClearerDecompilerIsChosen(string root, GhidraBodyTranslator translator)
+    {
+        string ghidra = Path.Combine(root, "two-decompilers");
+        string kuna = ghidra + "-kuna";
+        Directory.CreateDirectory(ghidra);
+        Directory.CreateDirectory(kuna);
+        void Write(string method, string address, string fromGhidra, string fromKuna)
+        {
+            string banner = $"/* Function: Game.Deck$${method} @ {address} */\n";
+            const string Signature = "void f(Game_Deck_o *__this,MethodInfo *method)\n";
+            File.WriteAllText(Path.Combine(ghidra, method + ".c"), $"{banner}\n{Signature}\n{{\n{fromGhidra}}}\n");
+            File.WriteAllText(Path.Combine(kuna, method + ".c"), $"{banner}/* Kuna v1.1014 */\n{Signature}{{\n{fromKuna}}}\n");
+        }
+
+        const string Jumping = "  if (bVar1 == 0) goto LAB_01;\n  Deal(pVar2,3);\nLAB_01:\n  return;\n";
+        Write("Clearer", "10", Jumping, "  if (v1) // branch-flip\n    Deal(v2,3);\n");
+        Write("LosesArgument", "20", Jumping, "  if (v1)\n    Deal(v2);\n");
+        Write("LosesResult", "21", Jumping.Replace("Deal(", "iVar9 = Deal("), "  if (v1)\n    Deal(v2,3);\n");
+        Write("OtherNumber", "22", Jumping, "  if (v1)\n    Deal(v2,30);\n");
+        Write("LosesRepeat", "23", Jumping.Replace("LAB_01:\n", "  Deal(pVar2,3);\nLAB_01:\n"), "  if (v1)\n    Deal(v2,3);\n");
+        Write("NoJumps", "30", "  Deal(pVar2,3);\n", "  Deal(v2,3);\n");
+        Write("VirtualTail", "40",
+            "  (*(pVar1->klass->vtable)._13_Flip.methodPtr)\n            (pVar1,(pVar1->klass->vtable)._13_Flip.method);\n",
+            "  return;\n");
+
+        GhidraBodyIndex index = GhidraBodyIndex.Build(ghidra, translator, CancellationToken.None);
+        string Body(string method) => index.Find("Game.Deck", method)!.Body;
+        Assert(index.FromKuna == 1, $"Only the clearer body should come from kuna, got {index.FromKuna}.");
+        Assert(!Body("Clearer").Contains("goto", StringComparison.Ordinal), $"kuna's body has no jump, got: {Body("Clearer")}");
+        Assert(Body("LosesArgument").Contains("Deal(pVar2,3)", StringComparison.Ordinal), "A body that lost an argument must not be used.");
+        foreach (string wrong in new[] { "LosesResult", "OtherNumber", "LosesRepeat" })
+        {
+            Assert(Body(wrong).Contains("goto", StringComparison.Ordinal), $"{wrong} must keep Ghidra's body.");
+        }
+
+        // The unread assignment is removed later, and the call after it is not conditional.
+        string braced = KunaDialect.ToGhidra("/* Kuna v1.1014 */\n{\n  int v9; // w0\n  if (v1)\n    v9 = 5;\n  else\n    v9 = 6;\n  Deal(v2,3);\n}\n");
+        Assert(braced.Contains("if (uVar1) {\n    iVar9 = 5;\n  }\n  else {\n    iVar9 = 6;\n  }\n  Deal(", StringComparison.Ordinal),
+            $"Single statements need braces, got: {braced}");
+        Assert(Body("VirtualTail").Contains("pVar1.Flip();", StringComparison.Ordinal), $"A virtual call split over two lines is still one call, got: {Body("VirtualTail")}");
     }
 
     /// <summary>Runtime helpers have no names, so they are recognised by how the export uses them.</summary>
